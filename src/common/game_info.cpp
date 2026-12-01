@@ -1,7 +1,14 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 
 #include "app/app.h"
 #include "core/input.h"
+#include "kernel/kernel.h"
 
 namespace {
 
@@ -14,6 +21,13 @@ void Pad(int port, input::Pad& pad) {
     if (port != 0) return;
     if (!pad.connected) pad.connected = true;
     if (GetAsyncKeyState(VK_RETURN) & 0x8000) pad.buttons |= kStart;
+}
+
+// E: is the save partition (UDATA and TDATA). It is the saves folder beside the executable.
+void Loaded() {
+    std::string name = "saves";
+    if (app::Instance() > 1) name += std::to_string(app::Instance());
+    kernel::SetSaveRoot((app::ExeDir() / name).string());
 }
 
 }  // namespace
@@ -32,7 +46,7 @@ const app::GameInfo app::kGame = {
     .load = nullptr, // reads more from the settings file's toml::table
     .save = nullptr, // writes more into it
     .init = nullptr, // after the settings load, before the window and boot
-    .loaded = nullptr, // image in memory, before its entry point runs
+    .loaded = Loaded, // E: saves beside the executable
     .window = nullptr, // the game window is up
     .message = nullptr, // window messages first; true takes one
     .ui = nullptr, // ImGui drawing each frame
