@@ -13,13 +13,18 @@ X86_FUNC(sub_0016F269) {
 }
 
 // XMV's overlay update, ret 0x14. It writes NV2A registers through the pointer at
-// device + 0x934, which CreateDevice leaves null. There is no host overlay yet.
+// device + 0x934, which CreateDevice leaves null.
 X86_FUNC(sub_001D6CE0) {
     (void)base;
-    static bool logged = false;
-    if (!logged) {
-        logged = true;
-        LOGR("d3d: skipped hardware overlay update");
-    }
     kernel::Return(ctx, 0, 5);
+}
+
+// The intro movie plays on the hardware overlay. Returning here lets the title
+// continue to the front end. The call is (movie, 0, 0) and the body sets bit 0
+// of the movie's flags at +0x18 before it shows the first frame.
+X86_FUNC(sub_001A0F87) {
+    (void)base;
+    uint32_t movie = kernel::R32(ctx.esp + 4);
+    if (movie) kernel::W32(movie + 0x18, kernel::R32(movie + 0x18) | 1);
+    kernel::Return(ctx, 0, 3);
 }
