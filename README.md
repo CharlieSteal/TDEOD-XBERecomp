@@ -93,14 +93,11 @@ Place your extracted game data files in the `assets` folder. `default.xbe` from 
 
 ### 3. Install Dependencies
 
-Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) and select the following **Workloads** and **Individual components**:
+Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) with the **Desktop development with C++** workload. That install provides the Windows SDK and the libraries the game links. It is the one dependency that has to be installed on the system.
 
-- Desktop development with C++
-- C++ Clang tools for Windows
-- C++ CMake tools for Windows
+Clang, CMake, Ninja, and extract-xiso are portable. They live in the gitignored `.deps` folder, and `build.bat` prefers those copies. The Visual Studio components "C++ Clang tools for Windows" and "C++ CMake tools for Windows" are optional when `.deps` is present.
 
-> [!TIP]
-> `build.bat` offers to install the Clang and CMake components for you if they're missing.
+`extract-xiso.exe` is at `.deps\extract-xiso\extract-xiso.exe`. Building needs the extracted game tree. An ISO is only enough to play.
 
 The first configure downloads Zydis, toml++, Dear ImGui, SDL3, the Vulkan headers, and the DirectX Shader Compiler. That step needs a network connection. `release.bat` also needs [7-Zip](https://www.7-zip.org/) on `PATH` when packing a zip.
 

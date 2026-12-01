@@ -5,6 +5,7 @@ set "GAME_XBE=default.xbe"
 set "GAME_EXE=TDEOD"
 title %GAME_TITLE% - Build
 cd /d "%~dp0"
+set "DEPS=%~dp0.deps"
 echo.
 echo %GAME_TITLE% - build
 echo ================================================
@@ -75,6 +76,10 @@ call "%VSDIR%\Common7\Tools\VsDevCmd.bat" -arch=amd64 -host_arch=amd64 >nul
 set "VSCMAKE=%VSDIR%\Common7\IDE\CommonExtensions\Microsoft\CMake"
 set "PATH=%VSCMAKE%\CMake\bin;%VSCMAKE%\Ninja;%VSDIR%\VC\Tools\Llvm\x64\bin;%PATH%"
 if exist "%ProgramFiles%\LLVM\bin\clang++.exe" set "PATH=%ProgramFiles%\LLVM\bin;%PATH%"
+rem repo-local tools win, so the VS Clang and CMake components are optional
+if exist "%DEPS%\llvm\bin\clang++.exe" set "PATH=%DEPS%\llvm\bin;%PATH%"
+if exist "%DEPS%\cmake\bin\cmake.exe" set "PATH=%DEPS%\cmake\bin;%PATH%"
+if exist "%DEPS%\ninja\ninja.exe" set "PATH=%DEPS%\ninja;%PATH%"
 where clang++ >nul 2>nul || set MISSING=%MISSING% clang++
 where cmake >nul 2>nul || set MISSING=%MISSING% cmake
 where ninja >nul 2>nul || set MISSING=%MISSING% ninja
@@ -89,9 +94,8 @@ exit /b 0
 :byhand
 echo.
 echo Install by hand, then run this again:
-echo clang++ / cmake / ninja - Visual Studio Installer, Modify, Individual
-echo components: "C++ Clang tools for Windows"
-echo and "C++ CMake tools for Windows"
+echo clang++ / cmake / ninja - put them in .deps, or install the Visual Studio
+echo components "C++ Clang tools for Windows" and "C++ CMake tools for Windows"
 echo git - https://git-scm.com/download/win
 goto :fail
 

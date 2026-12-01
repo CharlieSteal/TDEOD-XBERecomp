@@ -27,3 +27,6 @@ settings.toml
 
 # Local temporary folder
 .local
+
+# portable build tools (CMake, Ninja, Clang, extract-xiso)
+/.deps/
