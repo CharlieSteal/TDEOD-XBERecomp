@@ -30,3 +30,6 @@ settings.toml
 
 # portable build tools (CMake, Ninja, Clang, extract-xiso)
 /.deps/
+
+# development notes
+/lessons.md

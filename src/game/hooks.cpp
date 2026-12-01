@@ -1,8 +1,25 @@
-// Hooks for default.xbe. A strong definition replaces the recompiled function at that address, for example:
-//
-// #include "xdk/hle.h"
-//
-// X86_EXTERN_FUNC(__imp__sub_00012345);
-// X86_FUNC(sub_00012345) {
-//     __imp__sub_00012345(ctx, base); // the original
-// }
+#include "core/log.h"
+#include "cpu/x86_ops.h"
+#include "kernel/kernel.h"
+
+// The title's debug print ends in int 0x2D / int3. A release run has no
+// debugger to swallow that, so the recompiler treats it as a fatal trap.
+// Log the string and return.
+X86_FUNC(sub_0016F269) {
+    (void)base;
+    std::string text = kernel::ReadCString(kernel::R32(ctx.esp + 4));
+    LOGR("debug: %s", text.c_str());
+    kernel::Return(ctx, 0, 1);
+}
+
+// XMV's overlay update, ret 0x14. It writes NV2A registers through the pointer at
+// device + 0x934, which CreateDevice leaves null. There is no host overlay yet.
+X86_FUNC(sub_001D6CE0) {
+    (void)base;
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        LOGR("d3d: skipped hardware overlay update");
+    }
+    kernel::Return(ctx, 0, 5);
+}
