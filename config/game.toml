@@ -273,6 +273,7 @@ D3D_Streams                 = 0x1D8410  # SetStreamSource indexes by n * 12, str
 DSound_StreamVtable         = 0x1E3240
 DSound_StreamVtable2        = 0x1E3230
 XPP_GamepadType             = 0x228AC4  # XGetDevices returns the dword at this address
+XPP_GamepadOpenType         = 0x1DBBEC  # the pointer XInputOpen is given; the gamepad record stores it at +4
 XPP_MemoryUnitType          = 0
 
 # argument locations in API order for functions a link time code generated library compiled with another

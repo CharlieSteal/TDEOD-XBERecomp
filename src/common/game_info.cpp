@@ -1,4 +1,22 @@
+#include <windows.h>
+
 #include "app/app.h"
+#include "core/input.h"
+
+namespace {
+
+// XINPUT_GAMEPAD_START. The menu stores this bit as the start press.
+constexpr uint16_t kStart = 0x10;
+
+// Enter is the guest START button. With no controller on port 1, the keyboard is that port,
+// so the title opens it and the attract screen can be advanced.
+void Pad(int port, input::Pad& pad) {
+    if (port != 0) return;
+    if (!pad.connected) pad.connected = true;
+    if (GetAsyncKeyState(VK_RETURN) & 0x8000) pad.buttons |= kStart;
+}
+
+}  // namespace
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
 const app::GameInfo app::kGame = {
@@ -18,6 +36,6 @@ const app::GameInfo app::kGame = {
     .window = nullptr, // the game window is up
     .message = nullptr, // window messages first; true takes one
     .ui = nullptr, // ImGui drawing each frame
-    .pad = nullptr, // changes a polled pad
+    .pad = Pad, // Enter is START on port 1
     .rumble = nullptr, // changes a rumble before it is set
 };
