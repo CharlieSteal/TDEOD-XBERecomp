@@ -22,13 +22,6 @@ X86_FUNC(sub_001D6CE0) {
 // The intro movie plays on the hardware overlay. Returning here lets the title
 // continue to the front end. The call is (movie, 0, 0) and the body sets bit 0
 // of the movie's flags at +0x18 before it shows the first frame.
-// Sound buffer parameter write, ret 8. The voice pointer at the buffer + 0x10 is null,
-// so the write faults at guest 0x30. The caller treats a negative result as failure.
-X86_FUNC(sub_0017ED3D) {
-    (void)base;
-    kernel::Return(ctx, 0, 2);
-}
-
 X86_FUNC(sub_001A0F87) {
     (void)base;
     uint32_t movie = kernel::R32(ctx.esp + 4);

@@ -36,6 +36,10 @@ Indexes at `0x5C` and above are the deferred and complex states. The named calls
 
 GL enums are the values, not small D3D9 indexes. Compare functions are `0x200` through `0x207` (`NEVER` through `ALWAYS`). Stencil ops include `0x1E00` KEEP, `0` ZERO, `0x8507` INCR, `0x8508` DECR. Blend factors include `0x302` `SRC_ALPHA`. Cull `0x900` is clockwise and `0x901` is the other winding.
 
+## DirectSound setters
+
+Buffer calls in this image are thin wrappers in the DSOUND section. `SetVolume` at `0x17ED21` stores one millibel at voice `+0x1C`. `SetMixBinVolumes` at `0x17ED3D` walks a `DSMIXBINS` (`count`, then pairs of bin and millibels) and writes voice `+0x30 + bin*4`. The title's 3D pass (`0x15B490`, command 3) fills bins 0, 1, 4 and 5 that way, after `0x15B6F0` turns a linear gain into millibels (`log2(gain) * 602`, or `-10000` when silent). A host buffer has no voice at `+0x10`, so that wrapper has to be the host function.
+
 ## Vehicle shadow volumes
 
 `0x111DC0` runs once a frame unless the byte at `0x2BEFC8` is set. It draws each caster from the list at `0x296878` through `0x135CF0`: color and z writes off, two windings, stencil z-fail `DECR` then `INCR`. `0x13E910` then draws a 4-vertex `XYZRHW` quad (`DrawVerticesUP`, primitive 8). The darkening is texture factor `0x7F000000` (half-alpha black) with blend `ZERO` / `SRC_ALPHA`. That factor is render-state 148 at `0x1DAEF8`. `SetRenderState_TextureFactor` is not hooked, so the host copies the table before the draw. Track shadows (`trkshad`, parallelogram / arc / ellipse) are a separate path.
