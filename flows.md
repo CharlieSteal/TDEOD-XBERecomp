@@ -38,4 +38,4 @@ GL enums are the values, not small D3D9 indexes. Compare functions are `0x200` t
 
 ## Vehicle shadow volumes
 
-`0x111DC0` runs once a frame unless the byte at `0x2BEFC8` is set. It draws each caster from the list at `0x296878` through `0x135CF0`: color and z writes off, two windings, stencil z-fail `DECR` then `INCR`. `0x13E910` then draws a 4-vertex `XYZRHW` quad (`DrawVerticesUP`, primitive 8) blended by the texture factor `0x7F000000`, which is the darkening. Track shadows (`trkshad`, parallelogram / arc / ellipse) are a separate path.
+`0x111DC0` runs once a frame unless the byte at `0x2BEFC8` is set. It draws each caster from the list at `0x296878` through `0x135CF0`: color and z writes off, two windings, stencil z-fail `DECR` then `INCR`. `0x13E910` then draws a 4-vertex `XYZRHW` quad (`DrawVerticesUP`, primitive 8). The darkening is texture factor `0x7F000000` (half-alpha black) with blend `ZERO` / `SRC_ALPHA`. That factor is render-state 148 at `0x1DAEF8`. `SetRenderState_TextureFactor` is not hooked, so the host copies the table before the draw. Track shadows (`trkshad`, parallelogram / arc / ellipse) are a separate path.
