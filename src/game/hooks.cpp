@@ -108,34 +108,23 @@ X86_FUNC(sub_001A1312) {
     bool clock = kernel::R32(movie + 0xB0) || kernel::R32(movie + 0xB4);
     if (clock && kernel::R32(movie + 0xE8) == 1) {
         uint32_t next = kernel::R32(movie + 0xF8);
-        uint32_t shown = kernel::R32(movie + 0xE4);
-        if (next == 0xFFFFFFFFu) next = shown + 33;
-        // next is when this picture is replaced. shown is when it went up, so the difference is
-        // how long the file keeps it. logos.xmv holds the Monster Games logo for up to 2169 ms.
-        // Letting the decoder run early throws that picture away and the logo jumps. A wait past
-        // the picture's own time is not a frame this clip means, and holding that used to leave a
-        // career clip on the loading screen.
-        int32_t span = int32_t(next) - int32_t(shown);
+        if (next == 0xFFFFFFFFu) next = kernel::R32(movie + 0xE4) + 33;
+        // A normal frame. logos.xmv also stamps pictures for much longer (the Monster Games
+        // section, up to 2169 ms). Holding those waits out the gap with nothing on screen.
         int32_t wait = int32_t(next) - int32_t(MovieMs(movie));
-        if (span > 4 && span <= 3000 && wait > 4 && wait <= span + 40) {
-            // The movie clock can miss, and this return used to sit on the first picture. The
-            // wall clock ends the wait. A long picture is shown again so the frame time stays put.
-            static uint32_t held_next = 0xFFFFFFFFu;
-            static auto held_at = std::chrono::steady_clock::now();
-            auto now = std::chrono::steady_clock::now();
-            if (next != held_next) {
-                held_next = next;
-                held_at = now;
-            }
-            if (now - held_at < std::chrono::milliseconds(span + 80)) {
-                if (span > 50) d3d::PumpMovie();
-                if (status_ptr) kernel::W32(status_ptr, 0);
-                kernel::Return(ctx, 0, 4);
-                return;
-            }
+        if (wait > 4 && wait < 80) {
+            if (status_ptr) kernel::W32(status_ptr, 0);
+            kernel::Return(ctx, 0, 4);
+            return;
         }
     }
     __imp__sub_001A1312(ctx, base);
+}
+
+// The game DLL from the previous link still imports this. It is the picture clock; leave it alone.
+X86_EXTERN_FUNC(__imp__sub_001A198F);
+X86_FUNC(sub_001A198F) {
+    __imp__sub_001A198F(ctx, base);
 }
 
 // Overlay busy, no arguments. The original compares the field count with the stamp the
