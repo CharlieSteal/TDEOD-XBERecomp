@@ -94,8 +94,8 @@ X86_FUNC(sub_001D6EC0) {
 
 // XMV's overlay update, ret 0x14: surface, source rect, destination rect, then two unused.
 // The original writes NV2A registers through device + 0x934, which CreateDevice leaves null,
-// and records the current field count at device + 0x2410. The decoded frame is copied onto
-// the picture instead. The field count itself advances on the movie clock.
+// and records the current field count at device + 0x2410. The decoded frame is presented as
+// its own layer, not written into the picture. The field count itself advances on the movie clock.
 X86_FUNC(sub_001D6CE0) {
     (void)base;
     StartMovieClock();
