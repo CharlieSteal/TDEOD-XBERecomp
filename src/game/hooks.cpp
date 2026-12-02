@@ -76,7 +76,10 @@ X86_FUNC(sub_001A1312) {
     if (clock && kernel::R32(movie + 0xE8) == 1) {
         uint32_t next = kernel::R32(movie + 0xF8);
         if (next == 0xFFFFFFFFu) next = kernel::R32(movie + 0xE4) + 33;
-        if (int32_t(next) - int32_t(MovieMs(movie)) > 4) {
+        // A wait of a frame is the logo pacing. A much longer one is a timestamp this clip does not
+        // mean, and holding there never reaches the picture.
+        int32_t wait = int32_t(next) - int32_t(MovieMs(movie));
+        if (wait > 4 && wait < 80) {
             if (status_ptr) kernel::W32(status_ptr, 0);
             kernel::Return(ctx, 0, 4);
             return;
