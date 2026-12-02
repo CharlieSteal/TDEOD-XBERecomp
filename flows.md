@@ -36,6 +36,10 @@ Indexes at `0x5C` and above are the deferred and complex states. The named calls
 
 GL enums are the values, not small D3D9 indexes. Compare functions are `0x200` through `0x207` (`NEVER` through `ALWAYS`). Stencil ops include `0x1E00` KEEP, `0` ZERO, `0x8507` INCR, `0x8508` DECR. Blend factors include `0x302` `SRC_ALPHA`. Cull `0x900` is clockwise and `0x901` is the other winding.
 
+## Movies
+
+The title calls `0x10B470`, which calls XMV `0x1A0F87` with the movie and two zero rects. That function enables the overlay, decodes into a `YUY2` surface (`format 0x24`), and updates it through `0x1D6CE0` (`ret 0x14`: surface, source rect, destination rect). The original update writes NV2A registers at device `+0x934`. The host copies the surface onto the frame buffer and presents it. Setting bit 0 of movie `+0x18` and returning skips the movie.
+
 ## DirectSound setters
 
 Buffer calls in this image are thin wrappers in the DSOUND section. `SetVolume` at `0x17ED21` stores one millibel at voice `+0x1C`. `SetMixBinVolumes` at `0x17ED3D` walks a `DSMIXBINS` (`count`, then pairs of bin and millibels) and writes voice `+0x30 + bin*4`. The title's 3D pass (`0x15B490`, command 3) fills bins 0, 1, 4 and 5 that way, after `0x15B6F0` turns a linear gain into millibels (`log2(gain) * 602`, or `-10000` when silent). A host buffer has no voice at `+0x10`, so that wrapper has to be the host function.
