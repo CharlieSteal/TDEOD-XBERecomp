@@ -118,9 +118,21 @@ X86_FUNC(sub_001A1312) {
         int32_t span = int32_t(next) - int32_t(shown);
         int32_t wait = int32_t(next) - int32_t(MovieMs(movie));
         if (span > 4 && span <= 3000 && wait > 4 && wait <= span + 40) {
-            if (status_ptr) kernel::W32(status_ptr, 0);
-            kernel::Return(ctx, 0, 4);
-            return;
+            // The movie clock can miss, and this return used to sit on the first picture. The
+            // wall clock ends the wait. A long picture is shown again so the frame time stays put.
+            static uint32_t held_next = 0xFFFFFFFFu;
+            static auto held_at = std::chrono::steady_clock::now();
+            auto now = std::chrono::steady_clock::now();
+            if (next != held_next) {
+                held_next = next;
+                held_at = now;
+            }
+            if (now - held_at < std::chrono::milliseconds(span + 80)) {
+                if (span > 50) d3d::PumpMovie();
+                if (status_ptr) kernel::W32(status_ptr, 0);
+                kernel::Return(ctx, 0, 4);
+                return;
+            }
         }
     }
     __imp__sub_001A1312(ctx, base);
