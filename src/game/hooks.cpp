@@ -108,11 +108,16 @@ X86_FUNC(sub_001A1312) {
     bool clock = kernel::R32(movie + 0xB0) || kernel::R32(movie + 0xB4);
     if (clock && kernel::R32(movie + 0xE8) == 1) {
         uint32_t next = kernel::R32(movie + 0xF8);
-        if (next == 0xFFFFFFFFu) next = kernel::R32(movie + 0xE4) + 33;
-        // A wait of a frame is the logo pacing. A much longer one is a timestamp this clip does not
-        // mean, and holding there never reaches the picture.
+        uint32_t shown = kernel::R32(movie + 0xE4);
+        if (next == 0xFFFFFFFFu) next = shown + 33;
+        // next is when this picture is replaced. shown is when it went up, so the difference is
+        // how long the file keeps it. logos.xmv holds the Monster Games logo for up to 2169 ms.
+        // Letting the decoder run early throws that picture away and the logo jumps. A wait past
+        // the picture's own time is not a frame this clip means, and holding that used to leave a
+        // career clip on the loading screen.
+        int32_t span = int32_t(next) - int32_t(shown);
         int32_t wait = int32_t(next) - int32_t(MovieMs(movie));
-        if (wait > 4 && wait < 80) {
+        if (span > 4 && span <= 3000 && wait > 4 && wait <= span + 40) {
             if (status_ptr) kernel::W32(status_ptr, 0);
             kernel::Return(ctx, 0, 4);
             return;
