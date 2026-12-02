@@ -2,8 +2,10 @@
 #include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
 #include "xdk/d3d8.h"
+#include "xdk/dsound.h"
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -39,6 +41,37 @@ void StartMovieClock() {
             }
         }).detach();
     });
+}
+
+// The slider and the voice are different stores. Load fills the slider. The music stream is told
+// only when the setting changes, and the create-time call looks at object + 0x8012C, which is still
+// null (the stream itself is at + 0x80124). The announcer slider is the spotter level.
+constexpr uint32_t kMusicSlider = 0x290D84;
+constexpr uint32_t kMusicLevel = 0x21E924;
+constexpr uint32_t kMusicObj = 0x289520;
+constexpr uint32_t kSpotterSlider = 0x290D78;
+constexpr uint32_t kSpotterObj = 0x2BF928;
+
+bool g_volumes_loaded = false;
+
+void LevelOn(uint32_t stream, float gain) {
+    if (stream) dsound::SetLevel(stream, gain);
+}
+
+void ApplyMusic() {
+    uint32_t bits = kernel::R32(kMusicSlider);
+    kernel::W32(kMusicLevel, bits);
+    uint32_t obj = kernel::R32(kMusicObj);
+    if (!obj) return;
+    float gain = std::bit_cast<float>(bits);
+    LevelOn(kernel::R32(obj + 0x80124), gain);
+    for (uint32_t i = 0; i < 4; i++) LevelOn(kernel::R32(obj + 0x80128 + i * 4), gain);
+}
+
+void ApplySpotter() {
+    uint32_t obj = kernel::R32(kSpotterObj);
+    if (!obj) return;
+    LevelOn(kernel::R32(obj + 4), std::bit_cast<float>(kernel::R32(kSpotterSlider)));
 }
 
 }  // namespace
@@ -107,4 +140,28 @@ X86_FUNC(sub_001D6CE0) {
     d3d::ShowMovie(kernel::R32(ctx.esp + 4), kernel::R32(ctx.esp + 8), kernel::R32(ctx.esp + 12));
     g_overlay_busy.store(1);
     kernel::Return(ctx, 0, 5);
+}
+
+// Loads music_volume into the slider and spotter_volume into the announcer slider, then does not
+// tell the voices. Push both once the saved values are in.
+X86_EXTERN_FUNC(__imp__sub_000FFEE0);
+X86_FUNC(sub_000FFEE0) {
+    __imp__sub_000FFEE0(ctx, base);
+    g_volumes_loaded = true;
+    ApplyMusic();
+    ApplySpotter();
+}
+
+// Creates the menu music and tries to set its volume through a pointer that is still null.
+X86_EXTERN_FUNC(__imp__sub_000AEBC0);
+X86_FUNC(sub_000AEBC0) {
+    __imp__sub_000AEBC0(ctx, base);
+    if (g_volumes_loaded) ApplyMusic();
+}
+
+// Starts the announcer from spotter_volume. Run it again from the slider in case this happened first.
+X86_EXTERN_FUNC(__imp__sub_000CC8F0);
+X86_FUNC(sub_000CC8F0) {
+    __imp__sub_000CC8F0(ctx, base);
+    if (g_volumes_loaded) ApplySpotter();
 }
