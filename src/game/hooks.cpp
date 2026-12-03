@@ -1,5 +1,6 @@
 #include "core/log.h"
 #include "cpu/x86_ops.h"
+#include "gpu/texture.h"
 #include "kernel/kernel.h"
 #include "xdk/d3d8.h"
 #include "xdk/dsound.h"
@@ -248,106 +249,41 @@ X86_FUNC(sub_001086A0) {
     }
 }
 
-// The paint-your-car screen is the layout dialog opened by 0x10A580. That dialog never
-// calls SprayControl::Draw or ::Update, which is why those hooks left no log line.
-// The object that owns the stick and the spray is the view at 0x2BF6C8. Its update
-// (0x1056A0) already sprays when digital A or the right trigger is held. The arrows
-// live on the cursor embedded at view+0xE0 (draw 0x104650). The dialog clears the
-// arrow flag and does not draw that object. While the dialog flag at 0x2222B4 is
-// clear, the present draws the cursor and runs the view update if nothing else did.
-static int g_paint_view_updates = 0;
+// The arrows at view+0xE0 are the brush-size control from the previous dialog.
+// Drawing them, and setting +0x2C, makes that control eat left/right as a size change.
+// The paint and the white box are pixels in the car texture. The view update writes
+// them, then 0x1373E0 copies them into the texture and the game executes wbinvd.
+// The host copy of a texture bigger than 64KB is refreshed only when a 64-byte
+// sample of it changes, so a small stroke or the box is invisible until one lands
+// on a sample. Marking the resource dirty uploads it on the next bind.
+X86_EXTERN_FUNC(__imp__sub_001373E0);
+X86_FUNC(sub_001373E0) {
+    uint32_t index = kernel::R32(0x221F00);
+    uint32_t table = kernel::R32(0x29B734);
+    uint32_t res = 0;
+    if (table && index < 0x400) res = kernel::R32(table + index * 0x3C + 0x18);
+    __imp__sub_001373E0(ctx, base);
+    if (!res) return;
+    uint32_t kind = kernel::R32(res) & 0x70000;
+    if (kind == 0x40000 || kind == 0x50000) gpu::MarkDirty(res);
+}
 
+// 0xEB160 runs once per dialog frame, before the frame renders the car. The paint
+// screen is the dialog that leaves 0x2222B4 clear. Running the view update here
+// writes this frame's strokes and the white box before the car samples the texture.
+X86_EXTERN_FUNC(__imp__sub_000EB160);
 X86_EXTERN_FUNC(__imp__sub_001056A0);
-X86_FUNC(sub_001056A0) {
-    g_paint_view_updates++;
-    static int seen = 0;
-    if (seen < 2) {
-        seen++;
-        LOGR("paint view update ecx %08X", ctx.ecx);
-    }
-    __imp__sub_001056A0(ctx, base);
-}
-
-uint32_t LoadPaintImage(X86Context& ctx, uint8_t* base, uint32_t name) {
-    ctx.eax = name;
-    return kernel::CallGuest(ctx, 0x138CA0, nullptr, 0);
-}
-
-void EnsurePaintImages(X86Context& ctx, uint8_t* base, uint32_t cursor) {
-    static int tries = 0;
-    if (tries >= 8) return;
-    uint32_t arrow7 = kernel::R32(cursor + 0x1C);
-    uint32_t arrow8 = kernel::R32(cursor + 0x20);
-    uint32_t brush = kernel::R32(cursor + 0x18);
-    bool missing = !arrow7 || !arrow8 || brush == 0xFFFFFFFFu || brush == 0xFFFFFFFEu;
-    if (!missing) {
-        tries = 8;
-        return;
-    }
-    tries++;
-    if (!arrow7) {
-        uint32_t img = LoadPaintImage(ctx, base, 0x20E794);
-        if (img) kernel::W32(cursor + 0x1C, img);
-    }
-    if (!arrow8) {
-        uint32_t img = LoadPaintImage(ctx, base, 0x20E788);
-        if (img) kernel::W32(cursor + 0x20, img);
-    }
-    brush = kernel::R32(cursor + 0x18);
-    if (brush == 0xFFFFFFFFu || brush == 0xFFFFFFFEu) {
-        uint32_t args[2] = {0, 0};
-        ctx.eax = 0x20E7D8;
-        uint32_t handle = kernel::CallGuest(ctx, 0x136C90, args, 2);
-        if (handle != 0xFFFFFFFFu && handle != 0xFFFFFFFEu) kernel::W32(cursor + 0x18, handle);
-    }
-}
-
-// The view stores the paint point in canvas pixels. The panel record is that same canvas.
-void PlaceViewCursor(uint32_t view) {
-    uint32_t cursor = view + 0xE0;
-    uint32_t kit = kernel::R32(0x2BF6AC);
-    uint32_t loc = kit ? kernel::R32(kit + 0xEC) : 0;
-    uint32_t index = loc ? kernel::R32(loc + 0x170) : 0;
-    float cx = std::bit_cast<float>(kernel::R32(view + 0x15C));
-    float cy = std::bit_cast<float>(kernel::R32(view + 0x160));
-    int32_t x0 = 0, y0 = 0, x1 = 512, y1 = 256;
-    if (loc && index < 8) {
-        uint32_t rec = loc + 4 + index * 0x34;
-        x0 = int32_t(kernel::R32(rec));
-        y0 = int32_t(kernel::R32(rec + 4));
-        x1 = int32_t(kernel::R32(rec + 8));
-        y1 = int32_t(kernel::R32(rec + 12));
-    }
-    float fx = StickFraction(cx - float(x0), x1 - x0);
-    float fy = StickFraction(cy - float(y0), y1 - y0);
-    int32_t sx = kPaintViewL + RoundHalf((kPaintViewR - kPaintViewL) * fx);
-    int32_t sy = kPaintViewT + RoundHalf((kPaintViewB - kPaintViewT) * fy);
-    WriteCursorScreen(cursor, sx, sy);
-    kernel::G<uint8_t>(cursor + 0x2C) = 1;
-}
-
-X86_EXTERN_FUNC(__imp__sub_0013C4C0);
-X86_FUNC(sub_0013C4C0) {
+X86_FUNC(sub_000EB160) {
     static bool busy = false;
-    if (busy) {
-        __imp__sub_0013C4C0(ctx, base);
-        return;
-    }
-    busy = true;
     uint32_t view = kernel::R32(0x2BF6C8);
-    bool dialog = view && kernel::G<uint8_t>(0x2222B4) == 0;
-    if (dialog) {
+    if (!busy && view && kernel::G<uint8_t>(0x2222B4) == 0) {
+        busy = true;
         uint32_t ecx = ctx.ecx;
         uint32_t eax = ctx.eax;
-        if (g_paint_view_updates == 0) {
-            ctx.ecx = view;
-            kernel::CallGuest(ctx, 0x1056A0, nullptr, 0);
-        }
-        uint32_t cursor = view + 0xE0;
-        EnsurePaintImages(ctx, base, cursor);
-        PlaceViewCursor(view);
-        ctx.ecx = cursor;
-        kernel::CallGuest(ctx, 0x104650, nullptr, 0);
+        ctx.ecx = view;
+        kernel::CallGuest(ctx, 0x1056A0, nullptr, 0);
+        ctx.ecx = ecx;
+        ctx.eax = eax;
         static int logged = 0;
         if (logged < 4) {
             logged++;
@@ -356,18 +292,12 @@ X86_FUNC(sub_0013C4C0) {
             uint32_t sample = block && kernel::R32(block) ? block + 8 : 0;
             float rt = sample ? std::bit_cast<float>(kernel::R32(sample + 0x1C)) : 0.0f;
             unsigned a = sample ? kernel::G<uint8_t>(sample + 0x20) : 0;
-            float cx = std::bit_cast<float>(kernel::R32(view + 0x15C));
-            float cy = std::bit_cast<float>(kernel::R32(view + 0x160));
-            LOGR("paint frame: view %08X spray %u arm %u A %u RT %.2f images %08X %08X brush %08X at %.1f,%.1f", view,
-                 kernel::G<uint8_t>(view + 0x188), kernel::G<uint8_t>(view + 0x189), a, rt,
-                 kernel::R32(cursor + 0x1C), kernel::R32(cursor + 0x20), kernel::R32(cursor + 0x18), cx, cy);
+            LOGR("paint view: spray %u arm %u A %u RT %.2f", kernel::G<uint8_t>(view + 0x188),
+                 kernel::G<uint8_t>(view + 0x189), a, rt);
         }
-        ctx.ecx = ecx;
-        ctx.eax = eax;
+        busy = false;
     }
-    g_paint_view_updates = 0;
-    busy = false;
-    __imp__sub_0013C4C0(ctx, base);
+    __imp__sub_000EB160(ctx, base);
 }
 
 // Overlay busy, no arguments. The original compares the field count with the stamp the
