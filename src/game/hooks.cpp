@@ -128,30 +128,102 @@ X86_FUNC(sub_001A198F) {
     __imp__sub_001A198F(ctx, base);
 }
 
-// SprayControl::Draw reads integers at +4 and +8 and subtracts half of 640x480. The stick and
-// the panel pick store the point as floats at +0x1C and +0x20, added to the panel's screen
-// origin (location record +0 and +4). Put that point in the integers for this draw.
+// The panel record's first four integers are a rectangle on the 512x256 paint canvas
+// (the decklid is 27,6,111,28), not a position on the 640x480 screen. The shop camera
+// frames that panel in the view above the bottom bar, so the cursor's fraction of the
+// panel is that fraction of the view. The draw then treats +4 and +8 as screen pixels.
+constexpr int kPaintViewL = 170;
+constexpr int kPaintViewT = 36;
+constexpr int kPaintViewR = 470;
+constexpr int kPaintViewB = 330;
+
+int32_t RoundHalf(float v) { return int32_t(std::trunc(v >= 0.0f ? v + 0.5f : v - 0.5f)); }
+
+float StickFraction(float offset, int32_t span) {
+    float f = span > 0 ? offset / float(span) : 0.0f;
+    if (f < 0.0f) return 0.0f;
+    if (f > 1.0f) return 1.0f;
+    return f;
+}
+
+// SprayControl::Draw. +4/+8 are the screen pixel the arrows and the brush picture use.
+void PlacePaintCursor(uint32_t spray) {
+    uint32_t kit = kernel::R32(0x2BF6AC);
+    uint32_t loc = kit ? kernel::R32(kit + 0xEC) : 0;
+    uint32_t index = loc ? kernel::R32(loc + 0x170) : 0;
+    if (!loc || index >= 16) return;
+    uint32_t rec = loc + 4 + index * 0x34;
+    int32_t x0 = int32_t(kernel::R32(rec));
+    int32_t y0 = int32_t(kernel::R32(rec + 4));
+    int32_t x1 = int32_t(kernel::R32(rec + 8));
+    int32_t y1 = int32_t(kernel::R32(rec + 12));
+    float cx = std::bit_cast<float>(kernel::R32(spray + 0x1C));
+    float cy = std::bit_cast<float>(kernel::R32(spray + 0x20));
+    // 0x109240 paints at panel origin + this float. The fraction is across the panel.
+    float fx = StickFraction(cx, x1 - x0);
+    float fy = StickFraction(cy, y1 - y0);
+    int32_t sx = kPaintViewL + RoundHalf((kPaintViewR - kPaintViewL) * fx);
+    int32_t sy = kPaintViewT + RoundHalf((kPaintViewB - kPaintViewT) * fy);
+    kernel::W32(spray + 4, uint32_t(sx));
+    kernel::W32(spray + 8, uint32_t(sy));
+    kernel::W32(spray + 0xC, 0);
+    kernel::W32(spray + 0x10, 0);
+    static int logged = 0;
+    if (logged < 4) {
+        logged++;
+        LOGR("paint cursor: images %08X %08X brush %08X panel %d,%d,%d,%d at %d,%d",
+             kernel::R32(spray + 0x100), kernel::R32(spray + 0x104), kernel::R32(spray + 0xF8), x0, y0, x1, y1, sx,
+             sy);
+    }
+}
+
 X86_EXTERN_FUNC(__imp__sub_00108120);
 X86_FUNC(sub_00108120) {
     uint32_t spray = ctx.ecx;
     uint32_t saved_x = kernel::R32(spray + 4);
     uint32_t saved_y = kernel::R32(spray + 8);
-    uint32_t kit = kernel::R32(0x2BF6AC);
-    uint32_t loc = kit ? kernel::R32(kit + 0xEC) : 0;
-    uint32_t index = loc ? kernel::R32(loc + 0x170) : 0;
-    if (loc && index < 16) {
-        uint32_t rec = loc + 4 + index * 0x34;
-        float cx = std::bit_cast<float>(kernel::R32(spray + 0x1C));
-        float cy = std::bit_cast<float>(kernel::R32(spray + 0x20));
-        auto whole = [](float v) { return int32_t(std::trunc(v >= 0 ? v + 0.5f : v - 0.5f)); };
-        int32_t sx = int32_t(kernel::R32(rec)) + whole(cx);
-        int32_t sy = int32_t(kernel::R32(rec + 4)) + whole(cy);
-        kernel::W32(spray + 4, uint32_t(sx));
-        kernel::W32(spray + 8, uint32_t(sy));
-    }
+    uint32_t saved_w = kernel::R32(spray + 0xC);
+    uint32_t saved_h = kernel::R32(spray + 0x10);
+    PlacePaintCursor(spray);
     __imp__sub_00108120(ctx, base);
     kernel::W32(spray + 4, saved_x);
     kernel::W32(spray + 8, saved_y);
+    kernel::W32(spray + 0xC, saved_w);
+    kernel::W32(spray + 0x10, saved_h);
+}
+
+// SprayControl::Update. The spray test reads pad sample +0x10 and compares it with -0.95.
+// That slot is the A button, which rests at 0, so the test always passes and the arming flag
+// at +0x50 is never set. Pixels are written only when both flags are set, so nothing is painted.
+// The prompt's R is the right trigger, stored at sample +0x1C, resting at -1 and rising when held.
+X86_EXTERN_FUNC(__imp__sub_001086A0);
+X86_FUNC(sub_001086A0) {
+    uint32_t spray = ctx.ecx;
+    uint32_t port = kernel::R16(0x2352F0) >> 12;
+    uint32_t sample = 0;
+    uint32_t saved = 0;
+    bool patched = false;
+    if (port < 4) {
+        uint32_t block = 0x2AE330 + port * 0xEC;
+        if (kernel::R32(block)) {
+            sample = block + 8;
+            saved = kernel::R32(sample + 0x10);
+            kernel::W32(sample + 0x10, kernel::R32(sample + 0x1C));
+            patched = true;
+        }
+    }
+    __imp__sub_001086A0(ctx, base);
+    if (patched) kernel::W32(sample + 0x10, saved);
+    static int logged = 0;
+    if (logged < 6 && spray) {
+        if (kernel::G<uint8_t>(spray + 0x48)) {
+            logged++;
+            uint32_t pixels = kernel::R32(spray + 0x28);
+            uint32_t sample_px = pixels ? kernel::R32(pixels) : 0;
+            LOGR("paint spray: armed %u writing %u canvas %08X first %08X", kernel::G<uint8_t>(spray + 0x50),
+                 kernel::G<uint8_t>(spray + 0x48), pixels, sample_px);
+        }
+    }
 }
 
 // Overlay busy, no arguments. The original compares the field count with the stamp the
