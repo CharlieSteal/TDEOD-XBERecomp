@@ -7,6 +7,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <mutex>
 #include <thread>
 
@@ -125,6 +126,32 @@ X86_FUNC(sub_001A1312) {
 X86_EXTERN_FUNC(__imp__sub_001A198F);
 X86_FUNC(sub_001A198F) {
     __imp__sub_001A198F(ctx, base);
+}
+
+// SprayControl::Draw reads integers at +4 and +8 and subtracts half of 640x480. The stick and
+// the panel pick store the point as floats at +0x1C and +0x20, added to the panel's screen
+// origin (location record +0 and +4). Put that point in the integers for this draw.
+X86_EXTERN_FUNC(__imp__sub_00108120);
+X86_FUNC(sub_00108120) {
+    uint32_t spray = ctx.ecx;
+    uint32_t saved_x = kernel::R32(spray + 4);
+    uint32_t saved_y = kernel::R32(spray + 8);
+    uint32_t kit = kernel::R32(0x2BF6AC);
+    uint32_t loc = kit ? kernel::R32(kit + 0xEC) : 0;
+    uint32_t index = loc ? kernel::R32(loc + 0x170) : 0;
+    if (loc && index < 16) {
+        uint32_t rec = loc + 4 + index * 0x34;
+        float cx = std::bit_cast<float>(kernel::R32(spray + 0x1C));
+        float cy = std::bit_cast<float>(kernel::R32(spray + 0x20));
+        auto whole = [](float v) { return int32_t(std::trunc(v >= 0 ? v + 0.5f : v - 0.5f)); };
+        int32_t sx = int32_t(kernel::R32(rec)) + whole(cx);
+        int32_t sy = int32_t(kernel::R32(rec + 4)) + whole(cy);
+        kernel::W32(spray + 4, uint32_t(sx));
+        kernel::W32(spray + 8, uint32_t(sy));
+    }
+    __imp__sub_00108120(ctx, base);
+    kernel::W32(spray + 4, saved_x);
+    kernel::W32(spray + 8, saved_y);
 }
 
 // Overlay busy, no arguments. The original compares the field count with the stamp the
