@@ -123,10 +123,26 @@ X86_FUNC(sub_001A1312) {
     __imp__sub_001A1312(ctx, base);
 }
 
-// The game DLL from the previous link still imports this. It is the picture clock; leave it alone.
+// Picture clock. The game DLL from the previous link still imports it. The only caller
+// is the show loop at 0x1A10B6. The queued time is
+// [ebp-0x10]. The loop compares it unsigned with the clock: a negative time, which is
+// what a frame gets once the audio sync offset at movie + 0xC8 pulls a stamp below
+// zero, looks like it is not due for another 49 days. The frame stays the pending
+// surface, the next decode is handed no surface, and the clip stops. A negative time
+// is already due. Put the clock there so this call shows it.
 X86_EXTERN_FUNC(__imp__sub_001A198F);
 X86_FUNC(sub_001A198F) {
+    uint32_t back = kernel::R32(ctx.esp);
+    uint32_t frame = ctx.ebp;
+    int32_t next = back == 0x1A10BBu ? int32_t(kernel::R32(frame - 0x10)) : 0;
     __imp__sub_001A198F(ctx, base);
+    if (back != 0x1A10BBu || next >= 0) return;
+    kernel::W32(frame - 0x10, ctx.eax);
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        LOGR("movie: frame time %d shown at %u", next, ctx.eax);
+    }
 }
 
 // The panel record's first four integers are a rectangle on the 512x256 paint canvas
