@@ -146,6 +146,19 @@ float StickFraction(float offset, int32_t span) {
     return f;
 }
 
+// screen_x = (+4 - width/2) + size/2, screen_y = (height/2 - +8) - size/2.
+// Size stays 0, so +4/+8 are the screen pixel shifted by half the guest resolution.
+void WriteCursorScreen(uint32_t obj, int32_t sx, int32_t sy) {
+    int32_t gw = int32_t(kernel::R32(0x2972F8));
+    int32_t gh = int32_t(kernel::R32(0x297304));
+    if (gw < 2) gw = 640;
+    if (gh < 2) gh = 480;
+    kernel::W32(obj + 4, uint32_t(sx + gw / 2));
+    kernel::W32(obj + 8, uint32_t(gh / 2 - sy));
+    kernel::W32(obj + 0xC, 0);
+    kernel::W32(obj + 0x10, 0);
+}
+
 // SprayControl::Draw. +4/+8 are the screen pixel the arrows and the brush picture use.
 void PlacePaintCursor(uint32_t spray) {
     uint32_t kit = kernel::R32(0x2BF6AC);
@@ -164,10 +177,9 @@ void PlacePaintCursor(uint32_t spray) {
     float fy = StickFraction(cy, y1 - y0);
     int32_t sx = kPaintViewL + RoundHalf((kPaintViewR - kPaintViewL) * fx);
     int32_t sy = kPaintViewT + RoundHalf((kPaintViewB - kPaintViewT) * fy);
-    kernel::W32(spray + 4, uint32_t(sx));
-    kernel::W32(spray + 8, uint32_t(sy));
-    kernel::W32(spray + 0xC, 0);
-    kernel::W32(spray + 0x10, 0);
+    // The draw subtracts half of 640x480 from +4 and +8, so the stored integers
+    // are the screen pixel plus that half.
+    WriteCursorScreen(spray, sx, sy);
     static int logged = 0;
     if (logged < 4) {
         logged++;
@@ -179,6 +191,11 @@ void PlacePaintCursor(uint32_t spray) {
 
 X86_EXTERN_FUNC(__imp__sub_00108120);
 X86_FUNC(sub_00108120) {
+    static int seen = 0;
+    if (seen < 2) {
+        seen++;
+        LOGR("paint spraycontrol draw ecx %08X", ctx.ecx);
+    }
     uint32_t spray = ctx.ecx;
     uint32_t saved_x = kernel::R32(spray + 4);
     uint32_t saved_y = kernel::R32(spray + 8);
@@ -198,6 +215,11 @@ X86_FUNC(sub_00108120) {
 // The prompt's R is the right trigger, stored at sample +0x1C, resting at -1 and rising when held.
 X86_EXTERN_FUNC(__imp__sub_001086A0);
 X86_FUNC(sub_001086A0) {
+    static int seen = 0;
+    if (seen < 2) {
+        seen++;
+        LOGR("paint spraycontrol update ecx %08X", ctx.ecx);
+    }
     uint32_t spray = ctx.ecx;
     uint32_t port = kernel::R16(0x2352F0) >> 12;
     uint32_t sample = 0;
@@ -224,6 +246,128 @@ X86_FUNC(sub_001086A0) {
                  kernel::G<uint8_t>(spray + 0x48), pixels, sample_px);
         }
     }
+}
+
+// The paint-your-car screen is the layout dialog opened by 0x10A580. That dialog never
+// calls SprayControl::Draw or ::Update, which is why those hooks left no log line.
+// The object that owns the stick and the spray is the view at 0x2BF6C8. Its update
+// (0x1056A0) already sprays when digital A or the right trigger is held. The arrows
+// live on the cursor embedded at view+0xE0 (draw 0x104650). The dialog clears the
+// arrow flag and does not draw that object. While the dialog flag at 0x2222B4 is
+// clear, the present draws the cursor and runs the view update if nothing else did.
+static int g_paint_view_updates = 0;
+
+X86_EXTERN_FUNC(__imp__sub_001056A0);
+X86_FUNC(sub_001056A0) {
+    g_paint_view_updates++;
+    static int seen = 0;
+    if (seen < 2) {
+        seen++;
+        LOGR("paint view update ecx %08X", ctx.ecx);
+    }
+    __imp__sub_001056A0(ctx, base);
+}
+
+uint32_t LoadPaintImage(X86Context& ctx, uint8_t* base, uint32_t name) {
+    ctx.eax = name;
+    return kernel::CallGuest(ctx, 0x138CA0, nullptr, 0);
+}
+
+void EnsurePaintImages(X86Context& ctx, uint8_t* base, uint32_t cursor) {
+    static int tries = 0;
+    if (tries >= 8) return;
+    uint32_t arrow7 = kernel::R32(cursor + 0x1C);
+    uint32_t arrow8 = kernel::R32(cursor + 0x20);
+    uint32_t brush = kernel::R32(cursor + 0x18);
+    bool missing = !arrow7 || !arrow8 || brush == 0xFFFFFFFFu || brush == 0xFFFFFFFEu;
+    if (!missing) {
+        tries = 8;
+        return;
+    }
+    tries++;
+    if (!arrow7) {
+        uint32_t img = LoadPaintImage(ctx, base, 0x20E794);
+        if (img) kernel::W32(cursor + 0x1C, img);
+    }
+    if (!arrow8) {
+        uint32_t img = LoadPaintImage(ctx, base, 0x20E788);
+        if (img) kernel::W32(cursor + 0x20, img);
+    }
+    brush = kernel::R32(cursor + 0x18);
+    if (brush == 0xFFFFFFFFu || brush == 0xFFFFFFFEu) {
+        uint32_t args[2] = {0, 0};
+        ctx.eax = 0x20E7D8;
+        uint32_t handle = kernel::CallGuest(ctx, 0x136C90, args, 2);
+        if (handle != 0xFFFFFFFFu && handle != 0xFFFFFFFEu) kernel::W32(cursor + 0x18, handle);
+    }
+}
+
+// The view stores the paint point in canvas pixels. The panel record is that same canvas.
+void PlaceViewCursor(uint32_t view) {
+    uint32_t cursor = view + 0xE0;
+    uint32_t kit = kernel::R32(0x2BF6AC);
+    uint32_t loc = kit ? kernel::R32(kit + 0xEC) : 0;
+    uint32_t index = loc ? kernel::R32(loc + 0x170) : 0;
+    float cx = std::bit_cast<float>(kernel::R32(view + 0x15C));
+    float cy = std::bit_cast<float>(kernel::R32(view + 0x160));
+    int32_t x0 = 0, y0 = 0, x1 = 512, y1 = 256;
+    if (loc && index < 8) {
+        uint32_t rec = loc + 4 + index * 0x34;
+        x0 = int32_t(kernel::R32(rec));
+        y0 = int32_t(kernel::R32(rec + 4));
+        x1 = int32_t(kernel::R32(rec + 8));
+        y1 = int32_t(kernel::R32(rec + 12));
+    }
+    float fx = StickFraction(cx - float(x0), x1 - x0);
+    float fy = StickFraction(cy - float(y0), y1 - y0);
+    int32_t sx = kPaintViewL + RoundHalf((kPaintViewR - kPaintViewL) * fx);
+    int32_t sy = kPaintViewT + RoundHalf((kPaintViewB - kPaintViewT) * fy);
+    WriteCursorScreen(cursor, sx, sy);
+    kernel::G<uint8_t>(cursor + 0x2C) = 1;
+}
+
+X86_EXTERN_FUNC(__imp__sub_0013C4C0);
+X86_FUNC(sub_0013C4C0) {
+    static bool busy = false;
+    if (busy) {
+        __imp__sub_0013C4C0(ctx, base);
+        return;
+    }
+    busy = true;
+    uint32_t view = kernel::R32(0x2BF6C8);
+    bool dialog = view && kernel::G<uint8_t>(0x2222B4) == 0;
+    if (dialog) {
+        uint32_t ecx = ctx.ecx;
+        uint32_t eax = ctx.eax;
+        if (g_paint_view_updates == 0) {
+            ctx.ecx = view;
+            kernel::CallGuest(ctx, 0x1056A0, nullptr, 0);
+        }
+        uint32_t cursor = view + 0xE0;
+        EnsurePaintImages(ctx, base, cursor);
+        PlaceViewCursor(view);
+        ctx.ecx = cursor;
+        kernel::CallGuest(ctx, 0x104650, nullptr, 0);
+        static int logged = 0;
+        if (logged < 4) {
+            logged++;
+            uint32_t port = kernel::R16(0x2352F0) >> 12;
+            uint32_t block = port < 4 ? 0x2AE330 + port * 0xEC : 0;
+            uint32_t sample = block && kernel::R32(block) ? block + 8 : 0;
+            float rt = sample ? std::bit_cast<float>(kernel::R32(sample + 0x1C)) : 0.0f;
+            unsigned a = sample ? kernel::G<uint8_t>(sample + 0x20) : 0;
+            float cx = std::bit_cast<float>(kernel::R32(view + 0x15C));
+            float cy = std::bit_cast<float>(kernel::R32(view + 0x160));
+            LOGR("paint frame: view %08X spray %u arm %u A %u RT %.2f images %08X %08X brush %08X at %.1f,%.1f", view,
+                 kernel::G<uint8_t>(view + 0x188), kernel::G<uint8_t>(view + 0x189), a, rt,
+                 kernel::R32(cursor + 0x1C), kernel::R32(cursor + 0x20), kernel::R32(cursor + 0x18), cx, cy);
+        }
+        ctx.ecx = ecx;
+        ctx.eax = eax;
+    }
+    g_paint_view_updates = 0;
+    busy = false;
+    __imp__sub_0013C4C0(ctx, base);
 }
 
 // Overlay busy, no arguments. The original compares the field count with the stamp the
