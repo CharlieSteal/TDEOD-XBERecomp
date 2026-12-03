@@ -249,23 +249,39 @@ X86_FUNC(sub_001086A0) {
     }
 }
 
-// The arrows at view+0xE0 are the brush-size control from the previous dialog.
-// Drawing them, and setting +0x2C, makes that control eat left/right as a size change.
-// The paint and the white box are pixels in the car texture. The view update writes
-// them, then 0x1373E0 copies them into the texture and the game executes wbinvd.
-// The host copy of a texture bigger than 64KB is refreshed only when a 64-byte
-// sample of it changes, so a small stroke or the box is invisible until one lands
-// on a sample. Marking the resource dirty uploads it on the next bind.
+// Slot +0x18 is the game's texture wrapper, not the D3D header. SetTexture is given
+// [[wrapper + 0x54] + 0xC]. A texture over 64KB is reuploaded only when one of 64
+// samples of its bytes changes, so the box and the strokes stay off the car until a
+// write lands on a sample, and that upload decodes the whole image (the frametime spike).
+uint32_t TextureHeader(uint32_t p) {
+    if (!p) return 0;
+    uint32_t kind = kernel::R32(p) & 0x70000u;
+    return kind == 0x40000u || kind == 0x50000u ? p : 0;
+}
+
+uint32_t CommittedPaintHeader(uint32_t handle) {
+    uint32_t table = kernel::R32(0x29B734);
+    if (!table || handle == 0 || handle >= 0x200) return 0;
+    uint32_t wrap = kernel::R32(table + handle * 0x3C + 0x18);
+    if (!wrap) return 0;
+    uint32_t mid = kernel::R32(wrap + 0x54);
+    if (uint32_t header = TextureHeader(mid)) return header;
+    return mid ? TextureHeader(kernel::R32(mid + 0xC)) : 0;
+}
+
 X86_EXTERN_FUNC(__imp__sub_001373E0);
 X86_FUNC(sub_001373E0) {
-    uint32_t index = kernel::R32(0x221F00);
-    uint32_t table = kernel::R32(0x29B734);
-    uint32_t res = 0;
-    if (table && index < 0x400) res = kernel::R32(table + index * 0x3C + 0x18);
+    uint32_t handle = kernel::R32(0x221F00);
     __imp__sub_001373E0(ctx, base);
-    if (!res) return;
-    uint32_t kind = kernel::R32(res) & 0x70000;
-    if (kind == 0x40000 || kind == 0x50000) gpu::MarkDirty(res);
+    uint32_t header = CommittedPaintHeader(handle);
+    if (!header) header = CommittedPaintHeader(kernel::R32(0x22016C));
+    if (!header) return;
+    gpu::MarkDirty(header);
+    static int logged = 0;
+    if (logged < 2) {
+        logged++;
+        LOGR("paint texture: handle %X header %08X", handle, header);
+    }
 }
 
 // 0xEB160 runs once per dialog frame, before the frame renders the car. The paint
