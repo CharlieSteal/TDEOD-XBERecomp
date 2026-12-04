@@ -18,6 +18,7 @@ constexpr uint16_t kDpadDown = 0x02;
 constexpr uint16_t kDpadLeft = 0x04;
 constexpr uint16_t kDpadRight = 0x08;
 constexpr uint16_t kStart = 0x10;  // XINPUT_GAMEPAD_START. The menu stores this bit as the start press.
+constexpr uint16_t kBack = 0x20;   // XINPUT_GAMEPAD_BACK, the Xbox Select button.
 
 // analog[8] is A, B, X, Y, black, white, left trigger, right trigger.
 constexpr int kA = 0, kB = 1, kX = 2, kY = 3, kBlack = 4, kWhite = 5, kLeftTrigger = 6, kRightTrigger = 7;
@@ -42,13 +43,14 @@ void Pad(int port, input::Pad& pad) {
     if (!pad.connected) pad.connected = true;
     if (!GameFocused()) return;
     if (KeyDown(VK_RETURN)) pad.buttons |= kStart;
+    if (KeyDown(VK_RSHIFT)) pad.buttons |= kBack;
     if (KeyDown(VK_UP) || KeyDown('W')) pad.buttons |= kDpadUp;
     if (KeyDown(VK_DOWN) || KeyDown('S')) pad.buttons |= kDpadDown;
     if (KeyDown(VK_LEFT) || KeyDown('A')) pad.buttons |= kDpadLeft;
     if (KeyDown(VK_RIGHT) || KeyDown('D')) pad.buttons |= kDpadRight;
     if (KeyDown(VK_SPACE)) Hold(pad.analog[kA]);
     if (KeyDown(VK_BACK)) Hold(pad.analog[kB]);
-    if (KeyDown('F')) Hold(pad.analog[kX]);
+    if (KeyDown(VK_LSHIFT)) Hold(pad.analog[kX]);
     if (KeyDown('C')) Hold(pad.analog[kY]);
     if (KeyDown('Q')) Hold(pad.analog[kBlack]);
     if (KeyDown('E')) Hold(pad.analog[kWhite]);
