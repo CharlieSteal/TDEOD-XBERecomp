@@ -12,15 +12,48 @@
 
 namespace {
 
-// XINPUT_GAMEPAD_START. The menu stores this bit as the start press.
-constexpr uint16_t kStart = 0x10;
+// Xbox digital buttons, in the order the host report stores them.
+constexpr uint16_t kDpadUp = 0x01;
+constexpr uint16_t kDpadDown = 0x02;
+constexpr uint16_t kDpadLeft = 0x04;
+constexpr uint16_t kDpadRight = 0x08;
+constexpr uint16_t kStart = 0x10;  // XINPUT_GAMEPAD_START. The menu stores this bit as the start press.
 
-// Enter is the guest START button. With no controller on port 1, the keyboard is that port,
-// so the title opens it and the attract screen can be advanced.
+// analog[8] is A, B, X, Y, black, white, left trigger, right trigger.
+constexpr int kA = 0, kB = 1, kX = 2, kY = 3, kBlack = 4, kWhite = 5, kLeftTrigger = 6, kRightTrigger = 7;
+
+bool KeyDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+// The game window has to be the foreground window. GetAsyncKeyState is process-wide, so a key
+// held in another app would otherwise reach the guest.
+bool GameFocused() {
+    HWND hwnd = static_cast<HWND>(app::Window());
+    return hwnd && GetForegroundWindow() == hwnd;
+}
+
+void Hold(uint8_t& analog) { analog = 0xFF; }
+
+// Port 1. A controller on that port is left as SDL read it; these keys are added.
+// With no controller, the keyboard is the port, so the title opens it.
+// W is the right trigger and also d-pad up. S is the left trigger and also d-pad down.
+// A and D are d-pad left and right. The sticks have no keys.
 void Pad(int port, input::Pad& pad) {
     if (port != 0) return;
     if (!pad.connected) pad.connected = true;
-    if (GetAsyncKeyState(VK_RETURN) & 0x8000) pad.buttons |= kStart;
+    if (!GameFocused()) return;
+    if (KeyDown(VK_RETURN)) pad.buttons |= kStart;
+    if (KeyDown(VK_UP) || KeyDown('W')) pad.buttons |= kDpadUp;
+    if (KeyDown(VK_DOWN) || KeyDown('S')) pad.buttons |= kDpadDown;
+    if (KeyDown(VK_LEFT) || KeyDown('A')) pad.buttons |= kDpadLeft;
+    if (KeyDown(VK_RIGHT) || KeyDown('D')) pad.buttons |= kDpadRight;
+    if (KeyDown(VK_SPACE)) Hold(pad.analog[kA]);
+    if (KeyDown(VK_BACK)) Hold(pad.analog[kB]);
+    if (KeyDown('F')) Hold(pad.analog[kX]);
+    if (KeyDown('C')) Hold(pad.analog[kY]);
+    if (KeyDown('Q')) Hold(pad.analog[kBlack]);
+    if (KeyDown('E')) Hold(pad.analog[kWhite]);
+    if (KeyDown('S')) Hold(pad.analog[kLeftTrigger]);
+    if (KeyDown('W')) Hold(pad.analog[kRightTrigger]);
 }
 
 // E: is the save partition (UDATA and TDATA). It is the saves folder beside the executable.
@@ -50,6 +83,6 @@ const app::GameInfo app::kGame = {
     .window = nullptr, // the game window is up
     .message = nullptr, // window messages first; true takes one
     .ui = nullptr, // ImGui drawing each frame
-    .pad = Pad, // Enter is START on port 1
+    .pad = Pad, // keyboard added on port 1 while the game window is in front
     .rumble = nullptr, // changes a rumble before it is set
 };
