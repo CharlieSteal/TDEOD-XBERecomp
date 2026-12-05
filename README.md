@@ -4,7 +4,7 @@ An unofficial native PC port of the original Xbox version of Test Drive: Eve of 
 
 Only supported on Windows for now.
 
-This port is feature-light. It currently offers a vanilla experience, rendered at desktop resolution and 60 fps, with basic controller support through SDL3. Most controllers should work. Controls are not currently remappable (yet).
+This port is feature-light. It currently offers a vanilla experience that is fully playable from start to finish, rendered at desktop resolution and 60 fps, with basic controller support through SDL3. Most controllers should work. Controls are not currently remappable (yet).
 
 This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp) framework.
 
