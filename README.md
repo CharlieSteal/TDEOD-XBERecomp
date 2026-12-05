@@ -2,9 +2,13 @@
 
 An unofficial native PC port of the original Xbox version of Test Drive: Eve of Destruction.
 
-This port is feature-light. It aims for a vanilla experience, shown at the desktop resolution, with basic controller support through SDL3.
+Only supported on Windows for now.
+
+This port is feature-light. It currently offers a vanilla experience, rendered at desktop resolution and 60 fps, with basic controller support through SDL3. Most controllers should work. Controls are not currently remappable (yet).
 
 This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp) framework.
+
+I vibe-coded this using Grok 4.7. I will add features and fix bugs for as long as I am interested in this game, but I cannot guarantee support. Feel free to fork.
 
 > [!NOTE]
 > This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
