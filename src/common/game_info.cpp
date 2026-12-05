@@ -36,13 +36,14 @@ void Hold(uint8_t& analog) { analog = 0xFF; }
 
 // Port 1. A controller on that port is left as SDL read it; these keys are added.
 // With no controller, the keyboard is the port, so the title opens it.
-// W is the right trigger and also d-pad up. S is the left trigger and also d-pad down.
-// A and D are d-pad left and right. The sticks have no keys.
+// Each SDL pad stays on its own port. Folding them together broke menus and would
+// break split-screen. W is the right trigger and also d-pad up. S is the left
+// trigger and also d-pad down. A and D are d-pad left and right. The sticks have no keys.
 void Pad(int port, input::Pad& pad) {
     if (port != 0) return;
     if (!pad.connected) pad.connected = true;
     if (!GameFocused()) return;
-    if (KeyDown(VK_RETURN)) pad.buttons |= kStart;
+    if (KeyDown(VK_RETURN) || KeyDown(VK_ESCAPE)) pad.buttons |= kStart;
     if (KeyDown(VK_RSHIFT)) pad.buttons |= kBack;
     if (KeyDown(VK_UP) || KeyDown('W')) pad.buttons |= kDpadUp;
     if (KeyDown(VK_DOWN) || KeyDown('S')) pad.buttons |= kDpadDown;
