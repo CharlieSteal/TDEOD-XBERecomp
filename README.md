@@ -2,51 +2,61 @@
 
 An unofficial native PC port of the original Xbox version of Test Drive: Eve of Destruction.
 
-This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp) tool.
+This port is feature-light. It aims for a vanilla experience, shown at the desktop resolution, with basic controller support through SDL3.
+
+This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp) framework.
 
 > [!NOTE]
 > This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
 
 ## Installation
 
-- Put your game files in the `assets` folder. This can be an ISO, or the extracted data files, of the USA release.
-- Run `TDEOD.exe`. The first start compiles the game's code for your PC, this only happens once.
-- Recomp settings are read from `settings.toml` beside the exe.
+- Put your USA game files in the `assets` folder. This can be a disc image (`.iso`), or the extracted `default.xbe` with the game's `data` folder beside it.
+- Run `TDEOD.exe`. The first start compiles the game's code for your PC. This only happens once.
+
+An extracted `default.xbe` is used instead of any disc image in that folder. When you extract, the `data` folder beside that XBE has to be the full game partition. This disc has one executable, `default.xbe`.
+
+To extract an XISO into `assets`:
+
+```
+extract-xiso -x -d assets "your-game.iso"
+```
 
 ## Features
 
-The runtime linked from the SDK provides the settings below. Each one is a key in `settings.toml`. The game still renders at its original resolution until a later change hooks the backbuffer.
-
-### Display
-
-- **Display Mode** - `display_mode`: `fullscreen`, `borderless`, or `windowed`.
-- **Resolution** - `width` and `height`. `0` uses the desktop mode.
-- **Render Resolution** - `render_percent`, from 20 to 200, scales the output height.
-- **Max Frame Rate** - `fps_cap`. `0` is unlimited, `1` follows the monitor refresh rate.
-- **V-Sync** - `vsync`.
-
-### Graphics
-
-- **Renderer** - `renderer`: `d3d12`, `d3d11`, or `vulkan`. One that fails to start falls back to the others. The default is Direct3D 12 where it runs, otherwise Direct3D 11.
-- **Anisotropic Filtering** - `anisotropic_filtering`. `0` leaves the filtering the game asked for.
-
-### Textures
-
-- **Texture Replacement** - `custom_textures`. Images in `textures\replacement` beside the exe replace the game's.
-- **Texture Dumping** - `dump_textures` writes each texture once into `textures\dumps` beside the exe.
-- **Dump Format** - `texture_dump_format`: `0` is PNG, `1` is DDS.
-
 ### Input
 
-- **Controller** - Xbox, PlayStation, and Switch controllers through SDL3, with hot plugging and rumble. Xbox pads are read through XInput.
+- **Controller** — Xbox, PlayStation, and Switch controllers through SDL3, one pad per port, with rumble. Controllers tested: Xbox One, Hyperkin Xenon, and DualShock 4. Controllers can be hot-plugged in menus. During a race or pause, only the controller that took control keeps driving, and a disconnect while driving does not hand over to another pad until it reconnects or a menu is entered. Leaving each pad on its own port keeps split-screen multiplayer working.
+- **Keyboard** — Keys are read only while the game window is in front. They are added to a controller on port 1. The sticks have no keys. W is the right trigger and also d-pad up. S is the left trigger and also d-pad down.
 
-### General
+| Xbox | Key |
+|---|---|
+| Right trigger | W |
+| Left trigger | S |
+| Black | Q |
+| White | E |
+| A | Space |
+| B | Backspace |
+| X | Left Shift |
+| Y | C |
+| D-pad up | Up arrow or W |
+| D-pad down | Down arrow or S |
+| D-pad left | Left arrow or A |
+| D-pad right | Right arrow or D |
+| Start | Enter or Escape |
+| Select | Right Shift |
 
-- **Audio Output** - `audio_output`: `0` automatic, then stereo, 5.1 surround, and mono.
+## Planned
 
-### Miscellaneous
+These are not in the current build.
 
-- **Boot Splash** - Place a `splash.png` (or `.bmp`) beside the exe to display a splash screen at launch.
+### Phase 2 — Enhancements
+
+An F10 settings overlay, resolution and render scale, widescreen or 4:3 presentation, v-sync and frame-cap controls, an FPS counter, anisotropic filtering, switching the renderer, texture dump and replacement, and audio output mode. After the game functions are identified: ambient occlusion, shadow-map size, LOD and draw distance, extra texture filtering, a fixed simulation step, mix-bus volumes, and pad rebinding with button glyphs.
+
+### Phase 3 — Mods
+
+Physics and difficulty settings, vehicle engine sound chooser by model, optional Direct3D 12 ray tracing, optional manual gear shifting, etc.
 
 ## System Requirements
 
@@ -64,7 +74,7 @@ The runtime linked from the SDK provides the settings below. Each one is a key i
 - **Memory**
   - 4 GB
 - **Storage**
-  - 12 GB for a full disc image, the compiled game code, saves, and shader cache
+  - Space for your disc image, the compiled game code, saves, and the shader cache
 
 ## Building
 
@@ -82,24 +92,24 @@ If the clone was made without submodules:
 git submodule update --init sdk
 ```
 
-`sdk` is [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp) pinned to commit `4a07436b53b8b7ce2a9b06b0f06f6f14fdf48294`.
+`sdk` is [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp).
 
 ### 2. Add the Required Game Files
 
-Place your extracted game data files in the `assets` folder. `default.xbe` from the USA release must be there, with the game's folders beside it. That disc has one executable, `default.xbe`, and the rest of the game under `data`.
+Place your extracted game data files in the `assets` folder. `default.xbe` from the USA release must be there, with the game's `data` folder beside it.
 
 > [!NOTE]
 > Building does not support the ISO format, so the files must be extracted. ISOs only work for playing. An extracted `default.xbe` is preferred over a disc image, so the folders beside that XBE have to be the full game partition.
 
 ### 3. Install Dependencies
 
-Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) with the **Desktop development with C++** workload. That install provides the Windows SDK and the libraries the game links. It is the one dependency that has to be installed on the system.
+Install [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) or later with the **Desktop development with C++** workload. That install provides the Windows SDK and the libraries the game links.
 
-Clang, CMake, Ninja, and extract-xiso are portable. They live in the gitignored `.deps` folder, and `build.bat` prefers those copies. The Visual Studio components "C++ Clang tools for Windows" and "C++ CMake tools for Windows" are optional when `.deps` is present.
+Clang, CMake, and Ninja are also required. `build.bat` uses copies in the gitignored `.deps` folder when they are there, and otherwise the Visual Studio components **C++ Clang tools for Windows** and **C++ CMake tools for Windows**. Git has to be on `PATH`.
 
-`extract-xiso.exe` is at `.deps\extract-xiso\extract-xiso.exe`. Building needs the extracted game tree. An ISO is only enough to play.
+The first configure downloads Zydis, toml++, Dear ImGui, SDL3, the Vulkan headers, and the DirectX Shader Compiler. That step needs a network connection.
 
-The first configure downloads Zydis, toml++, Dear ImGui, SDL3, the Vulkan headers, and the DirectX Shader Compiler. That step needs a network connection. `release.bat` also needs [7-Zip](https://www.7-zip.org/) on `PATH` when packing a zip.
+[extract-xiso](https://github.com/XboxDev/extract-xiso) unpacks the disc for a build. Playing a finished build can use the `.iso` directly.
 
 ### 4. Build the Project
 
@@ -110,4 +120,4 @@ The first configure downloads Zydis, toml++, Dear ImGui, SDL3, the Vulkan header
 
 - [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp), the recompiler and runtime this is built on.
 - [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) for the overridable function layout and instruction hooks.
-- [Zydis](https://github.com/zyantific/zydis) for decoding x86 instructions, [toml++](https://github.com/marzer/tomlplusplus) for the configs, [Dear ImGui](https://github.com/ocornut/imgui) for the settings overlay, and [SDL](https://github.com/libsdl-org/SDL) for the window, input, and controllers.
+- [Zydis](https://github.com/zyantific/zydis) for decoding x86 instructions, [toml++](https://github.com/marzer/tomlplusplus) for the configs, and [SDL](https://github.com/libsdl-org/SDL) for controllers.
