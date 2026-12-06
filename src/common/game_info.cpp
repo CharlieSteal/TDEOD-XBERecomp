@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "app/app.h"
+#include "common/options.h"
 #include "core/input.h"
 #include "kernel/kernel.h"
 
@@ -78,10 +79,10 @@ const app::GameInfo app::kGame = {
     .splash = L"splash", // optional splash.png or splash.bmp beside the exe
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xbe with its folders beside it.",
     .images = {{"default.xbe", "TDEOD"}}, // each recompiled xbe and its exe, for title launches
-    .options = {}, // game settings kept in the settings file
-    .load = nullptr, // reads more from the settings file's toml::table
-    .save = nullptr, // writes more into it
-    .init = nullptr, // after the settings load, before the window and boot
+    .options = {}, // bool and uint32 fields on game::Options, one entry each
+    .load = game::Load, // floats, strings, and tables in settings.toml
+    .save = game::Save, // writes those keys back; display and audio stay with the SDK
+    .init = game::WriteDefaults, // settings.toml beside the exe, when the startup load found none
     .loaded = Loaded, // E: saves beside the executable
     .window = nullptr, // the game window is up
     .message = nullptr, // window messages first; true takes one

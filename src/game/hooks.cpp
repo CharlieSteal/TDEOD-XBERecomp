@@ -9,6 +9,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <mutex>
 #include <thread>
 
@@ -375,4 +376,110 @@ X86_EXTERN_FUNC(__imp__sub_000CC8F0);
 X86_FUNC(sub_000CC8F0) {
     __imp__sub_000CC8F0(ctx, base);
     if (g_volumes_loaded) ApplySpotter();
+}
+
+// Feat tracing. These run only when the guest calls the hooked function. The world
+// value is written by the track load (0x18000) and the track unload (0x18110).
+constexpr uint32_t kFeatMask = 0x22B838;
+constexpr uint32_t kFeatLoaded = 0x22B674;
+constexpr uint32_t kFeatWorld = 0x2BED4C;
+constexpr uint32_t kFeatSlots = 0x290D70;
+
+const char* g_feat_mode = "menu";
+
+void NoteFeatMode(uint32_t ret) {
+    if (ret == 0x10D77Fu) g_feat_mode = "career";
+    else if (ret == 0xEDA03u) g_feat_mode = "action";
+    else if (ret == 0x1410C0u) g_feat_mode = "track";
+}
+
+void FeatSlots(uint8_t out[8]) {
+    for (int i = 0; i < 8; i++) out[i] = *static_cast<uint8_t*>(kernel::HostPtr(kFeatSlots + i));
+}
+
+// detail is empty or a "before -> after" clause. State is read at the call.
+void LogFeat(const char* event, const char* detail) {
+    uint8_t s[8];
+    FeatSlots(s);
+    LOGR("olde: %s%s mask %08X loaded %u world %08X slots %02X%02X%02X%02X%02X%02X%02X%02X mode %s", event, detail,
+         kernel::R32(kFeatMask), *static_cast<uint8_t*>(kernel::HostPtr(kFeatLoaded)), kernel::R32(kFeatWorld), s[0],
+         s[1], s[2], s[3], s[4], s[5], s[6], s[7], g_feat_mode);
+}
+
+void LogWorldChange(uint32_t before) {
+    uint32_t after = kernel::R32(kFeatWorld);
+    if (before == after) return;
+    char detail[40];
+    std::snprintf(detail, sizeof(detail), " %08X -> %08X", before, after);
+    LogFeat("world", detail);
+}
+
+// Track load. The caller of the wrapper 0x228B0 says which mode asked for the world.
+X86_EXTERN_FUNC(__imp__sub_000228B0);
+X86_FUNC(sub_000228B0) {
+    NoteFeatMode(kernel::R32(ctx.esp));
+    __imp__sub_000228B0(ctx, base);
+}
+
+X86_EXTERN_FUNC(__imp__sub_00018000);
+X86_FUNC(sub_00018000) {
+    uint32_t before = kernel::R32(kFeatWorld);
+    __imp__sub_00018000(ctx, base);
+    LogWorldChange(before);
+}
+
+X86_EXTERN_FUNC(__imp__sub_00018110);
+X86_FUNC(sub_00018110) {
+    uint32_t before = kernel::R32(kFeatWorld);
+    __imp__sub_00018110(ctx, base);
+    LogWorldChange(before);
+}
+
+// Career is the menu item beside Arcade. Action is the single/multi menu that item opens.
+// Both stay inside the call for the whole time that mode is on screen.
+X86_EXTERN_FUNC(__imp__sub_00018770);
+X86_FUNC(sub_00018770) {
+    g_feat_mode = "career";
+    __imp__sub_00018770(ctx, base);
+    g_feat_mode = "menu";
+}
+
+X86_EXTERN_FUNC(__imp__sub_000F4E70);
+X86_FUNC(sub_000F4E70) {
+    g_feat_mode = "action";
+    __imp__sub_000F4E70(ctx, base);
+    g_feat_mode = "menu";
+}
+
+// BattleMaster constructor. The first argument is the object. It saves the mask at +8,
+// then clears bit 7 and sets bit 3.
+X86_EXTERN_FUNC(__imp__sub_0015E0C0);
+X86_FUNC(sub_0015E0C0) {
+    uint32_t self = kernel::R32(ctx.esp + 4);
+    uint32_t before = kernel::R32(kFeatMask);
+    __imp__sub_0015E0C0(ctx, base);
+    char detail[80];
+    std::snprintf(detail, sizeof(detail), " mask %08X -> %08X saved %08X", before, kernel::R32(kFeatMask),
+                  self ? kernel::R32(self + 8) : 0);
+    LogFeat("race-start", detail);
+}
+
+// BattleMaster destructor. ecx is the object. +8 is the mask it writes back.
+X86_EXTERN_FUNC(__imp__sub_0015E170);
+X86_FUNC(sub_0015E170) {
+    uint32_t self = ctx.ecx;
+    uint32_t before = kernel::R32(kFeatMask);
+    uint32_t saved = self ? kernel::R32(self + 8) : 0;
+    __imp__sub_0015E170(ctx, base);
+    char detail[80];
+    std::snprintf(detail, sizeof(detail), " mask %08X -> %08X saved %08X", before, kernel::R32(kFeatMask), saved);
+    LogFeat("race-end dtor", detail);
+}
+
+// The only caller of the world clear. It runs as the race is torn down, which may be
+// a different moment from the destructor.
+X86_EXTERN_FUNC(__imp__sub_00022B30);
+X86_FUNC(sub_00022B30) {
+    LogFeat("race-end unload", "");
+    __imp__sub_00022B30(ctx, base);
 }
