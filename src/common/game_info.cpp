@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "app/app.h"
+#include "common/menu.h"
 #include "common/options.h"
 #include "core/input.h"
 #include "kernel/kernel.h"
@@ -42,6 +43,8 @@ void Hold(uint8_t& analog) { analog = 0xFF; }
 // trigger and also d-pad down. A and D are d-pad left and right. The sticks have no keys.
 void Pad(int port, input::Pad& pad) {
     if (port != 0) return;
+    // The settings panel is using the keyboard. Leave the controller as SDL read it.
+    if (menu::Open()) return;
     if (!pad.connected) pad.connected = true;
     if (!GameFocused()) return;
     if (KeyDown(VK_RETURN) || KeyDown(VK_ESCAPE)) pad.buttons |= kStart;
@@ -86,7 +89,7 @@ const app::GameInfo app::kGame = {
     .loaded = Loaded, // E: saves beside the executable
     .window = nullptr, // the game window is up
     .message = nullptr, // window messages first; true takes one
-    .ui = nullptr, // ImGui drawing each frame
+    .ui = menu::Draw, // F10 settings, ImGui. Closed, this only watches for the key.
     .pad = Pad, // keyboard added on port 1 while the game window is in front
     .rumble = nullptr, // changes a rumble before it is set
 };
