@@ -1,3 +1,4 @@
+#include "common/options.h"
 #include "core/log.h"
 #include "cpu/x86_ops.h"
 #include "gpu/texture.h"
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <thread>
 
@@ -391,6 +393,73 @@ void NoteFeatMode(uint32_t ret) {
     if (ret == 0x10D77Fu) g_feat_mode = "career";
     else if (ret == 0xEDA03u) g_feat_mode = "action";
     else if (ret == 0x1410C0u) g_feat_mode = "track";
+}
+
+// The car stores the chosen body mesh at +0x4C8. +0x4CC is the finest index that was
+// actually loaded, so this never asks for a mesh the car does not have. The caller
+// already decided the car is active; this does not add cars to the list.
+X86_EXTERN_FUNC(__imp__sub_0009F870);
+X86_FUNC(sub_0009F870) {
+    __imp__sub_0009F870(ctx, base);
+    if (!game::Opt().vehicle_lod) return;
+    uint32_t car = ctx.ecx;
+    if (!car) return;
+    uint32_t finest = kernel::R32(car + 0x4CC);
+    uint32_t count_at = kernel::R32(car + 0x1A4);
+    if (!count_at || finest >= kernel::R32(count_at)) return;
+    kernel::W32(car + 0x4C8, finest);
+}
+
+// Part meshes (the same car) return a lod index. 0 is the nearest bucket. A negative
+// result means the part has no lod table, and that result is left alone.
+X86_EXTERN_FUNC(__imp__sub_000A3420);
+X86_FUNC(sub_000A3420) {
+    __imp__sub_000A3420(ctx, base);
+    if (game::Opt().vehicle_lod && static_cast<int32_t>(ctx.eax) > 0) ctx.eax = 0;
+}
+
+// Blob shadows (0x9AE20) and track decals (0x111F20) fade with (distance - radius) * 0.2,
+// so they vanish five units past the radius. 0.2 lives in a pool the rest of the game
+// also reads, so it is replaced only for these two calls and put back before they return.
+// At 1x the pool is not touched. Car stencil shadows do not use this fade.
+constexpr uint32_t kShadowFade = 0x218674;
+constexpr float kShadowFadeRate = 0.2f;
+
+float GuestFloat(uint32_t va) {
+    float v = 0.0f;
+    std::memcpy(&v, kernel::HostPtr(va), sizeof(v));
+    return v;
+}
+
+void GuestFloat(uint32_t va, float v) { std::memcpy(kernel::HostPtr(va), &v, sizeof(v)); }
+
+template <class Call>
+void WithShadowReach(Call&& call) {
+    float reach = game::SnapShadowDistance(game::Opt().shadow_distance);
+    if (reach == 1.0f) {
+        call();
+        return;
+    }
+    float saved = GuestFloat(kShadowFade);
+    GuestFloat(kShadowFade, kShadowFadeRate / reach);
+    call();
+    GuestFloat(kShadowFade, saved);
+}
+
+// The fade body sits inside these two virtual methods. Each one is only that fade.
+X86_EXTERN_FUNC(__imp__sub_0009B010);
+X86_FUNC(sub_0009B010) {
+    WithShadowReach([&] { __imp__sub_0009B010(ctx, base); });
+}
+
+X86_EXTERN_FUNC(__imp__sub_0009B110);
+X86_FUNC(sub_0009B110) {
+    WithShadowReach([&] { __imp__sub_0009B110(ctx, base); });
+}
+
+X86_EXTERN_FUNC(__imp__sub_00111F20);
+X86_FUNC(sub_00111F20) {
+    WithShadowReach([&] { __imp__sub_00111F20(ctx, base); });
 }
 
 void FeatSlots(uint8_t out[8]) {

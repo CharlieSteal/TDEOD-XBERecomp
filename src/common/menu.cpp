@@ -211,7 +211,20 @@ void Panel(double fps) {
         AudioPage(app::Get());
         ImGui::Spacing();
         Heading("ENHANCEMENTS");
-        ImGui::TextDisabled("No enhancements yet.");
+        if (ImGui::Checkbox("Vehicle LOD", &game::Opt().vehicle_lod)) app::Save();
+        ImGui::TextDisabled("Cars already on screen use their finest loaded mesh.");
+        static const float kShadow[] = {1.0f, 2.0f, 3.0f, 4.0f};
+        float reach = game::SnapShadowDistance(game::Opt().shadow_distance);
+        int shadow = 0;
+        for (int i = 0; i < 4; i++)
+            if (kShadow[i] == reach) shadow = i;
+        if (Combo("Shadow distance", shadow, "1x\0" "2x\0" "3x\0" "4x\0")) {
+            game::Opt().shadow_distance = kShadow[shadow];
+            app::Save();
+        }
+        ImGui::TextDisabled("Blob and track shadows stay visible farther. 1x is the game.");
+        if (ImGui::Checkbox("Pause game when overlay opens", &game::Opt().pause_on_overlay)) app::Save();
+        ImGui::TextDisabled("Sends Start once, only in a race that is not already paused.");
     }
     ImGui::End();
     PopStyle();

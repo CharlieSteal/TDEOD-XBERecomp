@@ -11,7 +11,29 @@ namespace game {
 struct Options {
     // F10 panel size. 1 is the designed size. Steps are halves from 0.5 through 4.
     float overlay_scale = 1.0f;
+    // Cars already in the active list draw their finest loaded mesh. Off keeps the game's distance pick.
+    bool vehicle_lod = false;
+    // How far blob and track shadows stay visible, as a multiple of the original fade. 1 is the game.
+    float shadow_distance = 1.0f;
+    // On opening the F10 panel during a live race, send one Start press so the game pauses itself.
+    bool pause_on_overlay = false;
 };
+
+// 1, 2, 3, or 4. A missing or non-numeric value stays 1. NaN stays 1. A tie stays on the lower step.
+inline float SnapShadowDistance(float value) {
+    if (!std::isfinite(value)) return 1.0f;
+    const float steps[] = {1.0f, 2.0f, 3.0f, 4.0f};
+    float best = 1.0f;
+    float err = 1.0e9f;
+    for (float step : steps) {
+        float d = std::fabs(value - step);
+        if (d < err) {
+            err = d;
+            best = step;
+        }
+    }
+    return best;
+}
 
 // Nearest half from 0.5 to 4. A missing or non-numeric value stays 1. NaN stays 1.
 inline float SnapOverlayScale(float value) {

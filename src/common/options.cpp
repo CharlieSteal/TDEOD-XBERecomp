@@ -20,10 +20,16 @@ Options& Opt() {
 void Load(const void* table) {
     const toml::table& settings = *static_cast<const toml::table*>(table);
     const toml::node* node = settings.get("overlay_scale");
-    if (!node) return;
-    if (auto number = node->value<double>()) Opt().overlay_scale = SnapOverlayScale(float(*number));
-    else if (auto whole = node->value<int64_t>()) Opt().overlay_scale = SnapOverlayScale(float(*whole));
-    else Opt().overlay_scale = 1.0f;
+    if (node) {
+        if (auto number = node->value<double>()) Opt().overlay_scale = SnapOverlayScale(float(*number));
+        else if (auto whole = node->value<int64_t>()) Opt().overlay_scale = SnapOverlayScale(float(*whole));
+        else Opt().overlay_scale = 1.0f;
+    }
+    const toml::node* shadow = settings.get("shadow_distance");
+    if (!shadow) return;
+    if (auto number = shadow->value<double>()) Opt().shadow_distance = SnapShadowDistance(float(*number));
+    else if (auto whole = shadow->value<int64_t>()) Opt().shadow_distance = SnapShadowDistance(float(*whole));
+    else Opt().shadow_distance = 1.0f;
 }
 
 // The SDK writes display, audio, and the options list, then calls this.
@@ -32,6 +38,9 @@ void Save(void* table) {
     float scale = SnapOverlayScale(Opt().overlay_scale);
     Opt().overlay_scale = scale;
     settings.insert("overlay_scale", double(scale));
+    float shadow = SnapShadowDistance(Opt().shadow_distance);
+    Opt().shadow_distance = shadow;
+    settings.insert("shadow_distance", double(shadow));
 }
 
 // Load has already applied the file, or left the built-in defaults when it was missing.
