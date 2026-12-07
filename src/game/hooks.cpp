@@ -1,3 +1,4 @@
+#include "app/app.h"
 #include "common/options.h"
 #include "core/log.h"
 #include "cpu/x86_ops.h"
@@ -366,9 +367,34 @@ X86_FUNC(sub_000FFEE0) {
     ApplySpotter();
 }
 
+// The save lookup 0x32580 reads the slot at 0x2BEE68. A zero slot, or an empty table, is not a save.
+bool VolumeKeysLive() {
+    uint32_t slot = kernel::R32(0x2BEE68);
+    if (slot == 0) return false;
+    return kernel::R32(slot * 8 - 8 + 0x237E2C) != 0;
+}
+
+// Same call the load screen makes. The hook on 0xFFEE0 then pushes the sliders to the voices.
+void ApplyStartupVolume(X86Context& ctx, const char* why) {
+    if (!game::Opt().startup_volume || g_volumes_loaded) return;
+    if (!VolumeKeysLive()) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            LOGR("volume: %s, volume table not open", why);
+        }
+        return;
+    }
+    kernel::CallGuest(ctx, 0xFFEE0, nullptr, 0);
+    float music = std::bit_cast<float>(kernel::R32(0x290D84));
+    float spot = std::bit_cast<float>(kernel::R32(0x290D78));
+    LOGR("volume: applied saved levels at %s music %.2f announcer %.2f", why, music, spot);
+}
+
 // Creates the menu music and tries to set its volume through a pointer that is still null.
 X86_EXTERN_FUNC(__imp__sub_000AEBC0);
 X86_FUNC(sub_000AEBC0) {
+    ApplyStartupVolume(ctx, "music start");
     __imp__sub_000AEBC0(ctx, base);
     if (g_volumes_loaded) ApplyMusic();
 }
@@ -380,6 +406,22 @@ X86_FUNC(sub_000CC8F0) {
     if (g_volumes_loaded) ApplySpotter();
 }
 
+void RestoreFeats(X86Context& ctx, const char* why, bool force);
+
+// Parses gameinfo.dat. Career state lands here. Volume stays at the slider default until 0xFFEE0.
+X86_EXTERN_FUNC(__imp__sub_0002A8E0);
+X86_FUNC(sub_0002A8E0) {
+    __imp__sub_0002A8E0(ctx, base);
+    if ((ctx.eax & 0xFF) == 0) return;
+    if (game::Opt().startup_volume && VolumeKeysLive()) {
+        g_volumes_loaded = false;
+        ApplyStartupVolume(ctx, "profile load");
+    } else if (game::Opt().startup_volume) {
+        LOGR("volume: profile loaded, volume table not open");
+    }
+    RestoreFeats(ctx, "load", true);
+}
+
 // Feat tracing. These run only when the guest calls the hooked function. The world
 // value is written by the track load (0x18000) and the track unload (0x18110).
 constexpr uint32_t kFeatMask = 0x22B838;
@@ -388,6 +430,56 @@ constexpr uint32_t kFeatWorld = 0x2BED4C;
 constexpr uint32_t kFeatSlots = 0x290D70;
 
 const char* g_feat_mode = "menu";
+int g_career_race = 0;
+bool g_feats_restored = false;
+
+void ReadFeatSlots(uint8_t out[8]) {
+    for (int i = 0; i < 8; i++) out[i] = *static_cast<uint8_t*>(kernel::HostPtr(kFeatSlots + i));
+}
+
+void WriteFeatSlots(const uint8_t in[8]) {
+    for (int i = 0; i < 8; i++) *static_cast<uint8_t*>(kernel::HostPtr(kFeatSlots + i)) = in[i];
+}
+
+bool FeatsReady(const uint8_t slots[8]) {
+    if (!kernel::R32(0x24AE04)) return false;
+    for (int i = 0; i < 8; i++) {
+        if (slots[i] && !kernel::R32(0x24AE04 + uint32_t(i) * 8)) return false;
+    }
+    return true;
+}
+
+// Writes the saved slots and rebuilds the mask. force is the profile load, which clears the slots again.
+void RestoreFeats(X86Context& ctx, const char* why, bool force) {
+    if (!game::Opt().remember_feats || !game::Opt().have_equipped_feats) return;
+    if (g_feats_restored && !force) return;
+    if (!FeatsReady(game::Opt().equipped_feats)) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            LOGR("feats: %s waited, feat objects are not registered yet", why);
+        }
+        return;
+    }
+    WriteFeatSlots(game::Opt().equipped_feats);
+    g_feats_restored = true;
+    kernel::CallGuest(ctx, 0xFF280, nullptr, 0);
+    const uint8_t* s = game::Opt().equipped_feats;
+    LOGR("feats: restored %02X%02X%02X%02X%02X%02X%02X%02X at %s mask %08X", s[0], s[1], s[2], s[3], s[4], s[5], s[6],
+         s[7], why, kernel::R32(kFeatMask));
+}
+
+void CaptureFeats() {
+    if (!game::Opt().remember_feats) return;
+    uint8_t now[8];
+    ReadFeatSlots(now);
+    if (game::Opt().have_equipped_feats && std::memcmp(now, game::Opt().equipped_feats, 8) == 0) return;
+    std::memcpy(game::Opt().equipped_feats, now, 8);
+    game::Opt().have_equipped_feats = true;
+    app::Save();
+    LOGR("feats: saved %02X%02X%02X%02X%02X%02X%02X%02X", now[0], now[1], now[2], now[3], now[4], now[5], now[6],
+         now[7]);
+}
 
 void NoteFeatMode(uint32_t ret) {
     if (ret == 0x10D77Fu) g_feat_mode = "career";
@@ -525,24 +617,20 @@ X86_FUNC(sub_000F4E70) {
 X86_EXTERN_FUNC(__imp__sub_0015E0C0);
 X86_FUNC(sub_0015E0C0) {
     uint32_t self = kernel::R32(ctx.esp + 4);
-    uint32_t before = kernel::R32(kFeatMask);
     __imp__sub_0015E0C0(ctx, base);
-    char detail[80];
-    std::snprintf(detail, sizeof(detail), " mask %08X -> %08X saved %08X", before, kernel::R32(kFeatMask),
-                  self ? kernel::R32(self + 8) : 0);
-    LogFeat("race-start", detail);
+    // The snapshot at +8 is what the destructor writes back. A career race has already
+    // set bit 0, so the snapshot has to keep it or the destructor clears the feat mid-race.
+    if (g_career_race && game::Opt().career_feats) {
+        kernel::W32(kFeatMask, kernel::R32(kFeatMask) | 1u);
+        if (self) kernel::W32(self + 8, kernel::R32(self + 8) | 1u);
+    }
 }
 
 // BattleMaster destructor. ecx is the object. +8 is the mask it writes back.
 X86_EXTERN_FUNC(__imp__sub_0015E170);
 X86_FUNC(sub_0015E170) {
-    uint32_t self = ctx.ecx;
-    uint32_t before = kernel::R32(kFeatMask);
-    uint32_t saved = self ? kernel::R32(self + 8) : 0;
     __imp__sub_0015E170(ctx, base);
-    char detail[80];
-    std::snprintf(detail, sizeof(detail), " mask %08X -> %08X saved %08X", before, kernel::R32(kFeatMask), saved);
-    LogFeat("race-end dtor", detail);
+    if (g_career_race && game::Opt().career_feats) kernel::W32(kFeatMask, kernel::R32(kFeatMask) | 1u);
 }
 
 // The only caller of the world clear. It runs as the race is torn down, which may be
@@ -551,4 +639,55 @@ X86_EXTERN_FUNC(__imp__sub_00022B30);
 X86_FUNC(sub_00022B30) {
     LogFeat("race-end unload", "");
     __imp__sub_00022B30(ctx, base);
+}
+
+// One career race. 0x10D5E0 loads the track at 0x10D77A and stays inside until the race state
+// hits 3, then tears the race down. The Eve loop calls it once per race. Action sets bit 0
+// itself around its own race. This does the same span, then puts the bit back.
+X86_EXTERN_FUNC(__imp__sub_0010D5E0);
+X86_FUNC(sub_0010D5E0) {
+    bool arm = game::Opt().career_feats;
+    bool added = false;
+    if (arm) {
+        uint32_t mask = kernel::R32(kFeatMask);
+        added = (mask & 1u) == 0;
+        if (added) kernel::W32(kFeatMask, mask | 1u);
+        g_career_race++;
+        LogFeat("career-bit", added ? " set" : " already on");
+    }
+    __imp__sub_0010D5E0(ctx, base);
+    if (!arm) return;
+    g_career_race--;
+    if (added) kernel::W32(kFeatMask, kernel::R32(kFeatMask) & ~1u);
+    LogFeat("career-bit", " restored");
+}
+
+// Toggles one equipped slot. The mask is rebuilt from these bytes by 0xFF280.
+X86_EXTERN_FUNC(__imp__sub_000FF240);
+X86_FUNC(sub_000FF240) {
+    __imp__sub_000FF240(ctx, base);
+    CaptureFeats();
+}
+
+// Builds the feat mask from the eight slots. The first time the feats screen does this,
+// put the saved slots in first so the mask includes them.
+X86_EXTERN_FUNC(__imp__sub_000FF280);
+X86_FUNC(sub_000FF280) {
+    if (game::Opt().remember_feats && game::Opt().have_equipped_feats && !g_feats_restored &&
+        FeatsReady(game::Opt().equipped_feats)) {
+        WriteFeatSlots(game::Opt().equipped_feats);
+        g_feats_restored = true;
+        const uint8_t* s = game::Opt().equipped_feats;
+        LOGR("feats: restored %02X%02X%02X%02X%02X%02X%02X%02X at feats screen", s[0], s[1], s[2], s[3], s[4], s[5],
+             s[6], s[7]);
+    }
+    __imp__sub_000FF280(ctx, base);
+}
+
+// Boot registers every feat object here, after it has cleared the mask. Put the slots back once
+// those objects exist, so a race does not have to wait for the feats screen.
+X86_EXTERN_FUNC(__imp__sub_0004E700);
+X86_FUNC(sub_0004E700) {
+    __imp__sub_0004E700(ctx, base);
+    RestoreFeats(ctx, "boot", false);
 }

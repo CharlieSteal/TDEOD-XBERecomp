@@ -17,6 +17,14 @@ struct Options {
     float shadow_distance = 1.0f;
     // On opening the F10 panel during a live race, send one Start press so the game pauses itself.
     bool pause_on_overlay = false;
+    // After the profile is read at startup, push the saved music and announcer levels to the voices.
+    bool startup_volume = true;
+    // OR feat-mask bit 0 for one career race, then put the bit back. Action already does this itself.
+    bool career_feats = false;
+    // Keep the eight equipped-feat slots in settings.toml and put them back when the feats screen builds.
+    bool remember_feats = false;
+    uint8_t equipped_feats[8] = {};
+    bool have_equipped_feats = false;
 };
 
 // 1, 2, 3, or 4. A missing or non-numeric value stays 1. NaN stays 1. A tie stays on the lower step.

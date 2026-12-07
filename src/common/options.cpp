@@ -1,6 +1,7 @@
 #include "common/options.h"
 
 #include <filesystem>
+#include <string>
 #include <system_error>
 
 #include <toml++/toml.hpp>
@@ -15,6 +16,35 @@ Options& Opt() {
     return options;
 }
 
+int HexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// Sixteen hex digits, one byte per equipped slot. Anything else is left unset.
+bool ParseEquipped(const std::string& text, uint8_t out[8]) {
+    if (text.size() != 16) return false;
+    for (int i = 0; i < 8; i++) {
+        int hi = HexNibble(text[i * 2]);
+        int lo = HexNibble(text[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out[i] = uint8_t((hi << 4) | lo);
+    }
+    return true;
+}
+
+std::string FormatEquipped(const uint8_t in[8]) {
+    static const char kHex[] = "0123456789abcdef";
+    std::string text(16, '0');
+    for (int i = 0; i < 8; i++) {
+        text[i * 2] = kHex[in[i] >> 4];
+        text[i * 2 + 1] = kHex[in[i] & 0xF];
+    }
+    return text;
+}
+
 // Bool and uint32 keys are applied from GameInfo::options before this runs.
 // A missing overlay_scale stays 1. A number that is not one of the steps snaps to the nearest.
 void Load(const void* table) {
@@ -26,10 +56,18 @@ void Load(const void* table) {
         else Opt().overlay_scale = 1.0f;
     }
     const toml::node* shadow = settings.get("shadow_distance");
-    if (!shadow) return;
-    if (auto number = shadow->value<double>()) Opt().shadow_distance = SnapShadowDistance(float(*number));
-    else if (auto whole = shadow->value<int64_t>()) Opt().shadow_distance = SnapShadowDistance(float(*whole));
-    else Opt().shadow_distance = 1.0f;
+    if (shadow) {
+        if (auto number = shadow->value<double>()) Opt().shadow_distance = SnapShadowDistance(float(*number));
+        else if (auto whole = shadow->value<int64_t>()) Opt().shadow_distance = SnapShadowDistance(float(*whole));
+        else Opt().shadow_distance = 1.0f;
+    }
+    if (auto text = settings["equipped_feats"].value<std::string>()) {
+        uint8_t slots[8];
+        if (ParseEquipped(*text, slots)) {
+            for (int i = 0; i < 8; i++) Opt().equipped_feats[i] = slots[i];
+            Opt().have_equipped_feats = true;
+        }
+    }
 }
 
 // The SDK writes display, audio, and the options list, then calls this.
@@ -41,6 +79,7 @@ void Save(void* table) {
     float shadow = SnapShadowDistance(Opt().shadow_distance);
     Opt().shadow_distance = shadow;
     settings.insert("shadow_distance", double(shadow));
+    if (Opt().have_equipped_feats) settings.insert("equipped_feats", FormatEquipped(Opt().equipped_feats));
 }
 
 // Load has already applied the file, or left the built-in defaults when it was missing.

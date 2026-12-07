@@ -169,7 +169,10 @@ const app::GameInfo app::kGame = {
     .missing = L"Put the game in the assets folder: its disc image (.iso), or default.xbe with its folders beside it.",
     .images = {{"default.xbe", "TDEOD"}}, // each recompiled xbe and its exe, for title launches
     .options = {{"vehicle_lod", &game::Opt().vehicle_lod, nullptr},
-                {"pause_on_overlay", &game::Opt().pause_on_overlay, nullptr}}, // bools on game::Options, written into settings.toml
+                {"pause_on_overlay", &game::Opt().pause_on_overlay, nullptr},
+                {"startup_volume", &game::Opt().startup_volume, nullptr},
+                {"career_feats", &game::Opt().career_feats, nullptr},
+                {"remember_feats", &game::Opt().remember_feats, nullptr}}, // bools on game::Options, written into settings.toml
     .load = game::Load, // floats, strings, and tables in settings.toml
     .save = game::Save, // writes those keys back; display and audio stay with the SDK
     .init = game::WriteDefaults, // settings.toml beside the exe, when the startup load found none

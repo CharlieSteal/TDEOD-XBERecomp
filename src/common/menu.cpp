@@ -194,8 +194,7 @@ void Panel(double fps) {
     ImGuiIO& io = ImGui::GetIO();
     float max_w = std::max(80.0f, io.DisplaySize.x - 8.0f);
     float max_h = std::max(60.0f, io.DisplaySize.y - 8.0f);
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver,
-                            ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x, 0.0f), ImGuiCond_FirstUseEver, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(420.0f * scale, max_w), 0.0f), ImVec2(max_w, max_h), RoundWindowUp);
     PushStyle();
     if (ImGui::Begin("Settings", &g_open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
@@ -212,7 +211,7 @@ void Panel(double fps) {
         ImGui::Spacing();
         Heading("ENHANCEMENTS");
         if (ImGui::Checkbox("Vehicle LOD", &game::Opt().vehicle_lod)) app::Save();
-        ImGui::TextDisabled("Cars already on screen use their finest loaded mesh.");
+        ImGui::TextDisabled("Cars on screen use their finest loaded mesh.");
         static const float kShadow[] = {1.0f, 2.0f, 3.0f, 4.0f};
         float reach = game::SnapShadowDistance(game::Opt().shadow_distance);
         int shadow = 0;
@@ -225,6 +224,12 @@ void Panel(double fps) {
         ImGui::TextDisabled("Blob and track shadows stay visible farther. 1x is the game.");
         if (ImGui::Checkbox("Pause game when overlay opens", &game::Opt().pause_on_overlay)) app::Save();
         ImGui::TextDisabled("Sends Start once, only in a race that is not already paused.");
+        if (ImGui::Checkbox("Apply saved volume at startup", &game::Opt().startup_volume)) app::Save();
+        ImGui::TextDisabled("Pushes the saved music and announcer levels when the profile loads.");
+        if (ImGui::Checkbox("Feats in career races", &game::Opt().career_feats)) app::Save();
+        ImGui::TextDisabled("Allow feats (unlockable gameplay modifiers) in career mode races. Enable them in the main menu.");
+        if (ImGui::Checkbox("Remember equipped feats", &game::Opt().remember_feats)) app::Save();
+        ImGui::TextDisabled("Stores the eight feat slots in settings.toml and puts them back.");
     }
     ImGui::End();
     PopStyle();
