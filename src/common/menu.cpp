@@ -124,6 +124,26 @@ void DisplayPage(app::Settings& s) {
     if (ImGui::IsItemDeactivatedAfterEdit()) app::Save();
     ImGui::TextDisabled("0 is unlimited. 1 follows the monitor.");
     if (ImGui::Checkbox("VSync", &s.vsync)) app::Save();
+    int aspect = int(s.aspect);
+    if (Combo("Aspect", aspect, "4:3\0" "16:9\0")) {
+        s.aspect = app::Aspect(aspect);
+        app::Save();
+    }
+    ImGui::TextDisabled("The game's own layout. It reads this at launch.");
+    if (ImGui::Checkbox("Stretch", &s.stretch)) app::Save();
+    ImGui::TextDisabled("Fills the window. Off keeps the aspect and adds bars.");
+    int fmv = int(s.fmv_aspect);
+    if (Combo("FMV aspect", fmv, "Stretch\0" "4:3\0")) {
+        s.fmv_aspect = app::FmvAspect(fmv);
+        app::Save();
+    }
+    ImGui::TextDisabled("Videos are 4:3. Stretch fills the game picture, as 16:9 mode did.");
+    int aa = int(s.anti_alias);
+    if (Combo("Anti-aliasing", aa, "Off\0SMAA\0FXAA\0")) {
+        s.anti_alias = app::AntiAlias(aa);
+        app::Save();
+    }
+    ImGui::TextDisabled("Smooths the frame before it is scaled. Off is the game.");
     static const uint32_t kAniso[] = {0, 2, 4, 8, 16};
     int aniso = -1;
     for (int i = 0; i < 5; i++)
@@ -228,6 +248,8 @@ void Panel(double fps) {
         ImGui::TextDisabled("Pushes the saved music and announcer levels when the profile loads.");
         if (ImGui::Checkbox("Feats in career races", &game::Opt().career_feats)) app::Save();
         ImGui::TextDisabled("Allow feats (unlockable gameplay modifiers) in career mode races. Enable them in the main menu.");
+        if (ImGui::Checkbox("Skip intro FMVs", &game::Opt().skip_intro)) app::Save();
+        ImGui::TextDisabled("Skips the logo reel and the clip after it. The menu eye-catch still plays.");
         if (ImGui::Checkbox("Remember equipped feats", &game::Opt().remember_feats)) app::Save();
         ImGui::TextDisabled("Stores the eight feat slots in settings.toml and puts them back.");
     }

@@ -13,8 +13,12 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -57,6 +61,26 @@ constexpr uint32_t kMusicLevel = 0x21E924;
 constexpr uint32_t kMusicObj = 0x289520;
 constexpr uint32_t kSpotterSlider = 0x290D78;
 constexpr uint32_t kSpotterObj = 0x2BF928;
+constexpr uint32_t kEffectsSlider = 0x290D98;
+constexpr uint32_t kMusicKey = 0x2073EC;
+constexpr uint32_t kSpotterKey = 0x203D5C;
+constexpr uint32_t kEffectsKey = 0x1E35D8;
+constexpr uint32_t kEnabledKey = 0x20D81C;
+constexpr uint32_t kSoundKey = 0x207A48;   // sound_mode
+constexpr uint32_t kSoundMode = 0x21E93C;  // live sound mode
+constexpr uint32_t kEffectsLevel = 0x21E934;
+constexpr uint32_t kFidelityKey = 0x20D810;
+constexpr uint32_t kQualityKey = 0x207A54;
+constexpr uint32_t kTireKey = 0x20D804;
+constexpr uint32_t kVideoKey = 0x203D6C;
+constexpr uint32_t kRaceKey = 0x207E4C;
+constexpr uint32_t kFidelity = 0x290D7C;
+constexpr uint32_t kQuality = 0x290D94;
+constexpr uint32_t kTireSlider = 0x290D90;
+constexpr uint32_t kVideoSlider = 0x290D8C;
+constexpr uint32_t kRaceEnabled = 0x290D88;
+constexpr uint32_t kRaceGain = 0x21FB84;     // what a race start copies into the race stream
+constexpr uint32_t kRaceEnabledLive = 0x21FB80;
 
 bool g_volumes_loaded = false;
 
@@ -65,11 +89,12 @@ void LevelOn(uint32_t stream, float gain) {
 }
 
 void ApplyMusic() {
-    uint32_t bits = kernel::R32(kMusicSlider);
-    kernel::W32(kMusicLevel, bits);
+    uint8_t enabled = *static_cast<uint8_t*>(kernel::HostPtr(0x290D80));
+    // The game turns a gain above 1 into full volume, so 2 and 1 sound the same. Off is silence.
+    float gain = enabled ? std::bit_cast<float>(kernel::R32(kMusicSlider)) : 0.0f;
+    kernel::W32(kMusicLevel, std::bit_cast<uint32_t>(gain));
     uint32_t obj = kernel::R32(kMusicObj);
     if (!obj) return;
-    float gain = std::bit_cast<float>(bits);
     LevelOn(kernel::R32(obj + 0x80124), gain);
     for (uint32_t i = 0; i < 4; i++) LevelOn(kernel::R32(obj + 0x80128 + i * 4), gain);
 }
@@ -81,6 +106,19 @@ void ApplySpotter() {
 }
 
 }  // namespace
+
+// Boot plays logos.xmv, then one random event clip, from sub_00011100. Those two calls
+// return to 0x114D7 and 0x114E4. The menu eye-catch and a clip picked from a menu use other callers.
+X86_EXTERN_FUNC(__imp__sub_0010B490);
+X86_FUNC(sub_0010B490) {
+    uint32_t back = kernel::R32(ctx.esp);
+    if (game::Opt().skip_intro && (back == 0x114D7u || back == 0x114E4u)) {
+        LOGR("movie: skipped intro at %08X", back);
+        kernel::Return(ctx, 1, 0);
+        return;
+    }
+    __imp__sub_0010B490(ctx, base);
+}
 
 // The title's debug print ends in int 0x2D / int3. A release run has no
 // debugger to swallow that, so the recompiler treats it as a fatal trap.
@@ -365,6 +403,14 @@ X86_FUNC(sub_000FFEE0) {
     g_volumes_loaded = true;
     ApplyMusic();
     ApplySpotter();
+    static bool logged = false;
+    if (!logged && game::Opt().startup_volume) {
+        logged = true;
+        float music = std::bit_cast<float>(kernel::R32(kMusicSlider));
+        float spot = std::bit_cast<float>(kernel::R32(kSpotterSlider));
+        uint32_t enabled = *static_cast<uint8_t*>(kernel::HostPtr(0x290D80));
+        LOGR("volume: keys loaded music %.2f announcer %.2f enabled %u", music, spot, enabled);
+    }
 }
 
 // The save lookup 0x32580 reads the slot at 0x2BEE68. A zero slot, or an empty table, is not a save.
@@ -372,6 +418,144 @@ bool VolumeKeysLive() {
     uint32_t slot = kernel::R32(0x2BEE68);
     if (slot == 0) return false;
     return kernel::R32(slot * 8 - 8 + 0x237E2C) != 0;
+}
+
+// A float in the save sits immediately in front of its own decimal text ("1.000000", "2").
+bool SavedFloat(const std::vector<uint8_t>& file, const char* key, float& out) {
+    const uint8_t* name = reinterpret_cast<const uint8_t*>(key);
+    size_t n = std::strlen(key);
+    for (size_t i = 0; i + n + 8 < file.size(); i++) {
+        if (std::memcmp(file.data() + i, name, n) != 0 || file[i + n] != 0) continue;
+        size_t end = std::min(file.size(), i + n + 64);
+        for (size_t p = i + n + 1; p + 4 < end; p++) {
+            if (file[p + 4] < '0' || file[p + 4] > '9') continue;
+            float v = 0.0f;
+            std::memcpy(&v, file.data() + p, 4);
+            if (v < 0.0f || v > 4.0f) continue;
+            out = v;
+            return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+// 0x31E90 and 0x31F00 write the key the menu looks up. The slider globals are a second copy.
+void SetFloatKey(X86Context& ctx, uint32_t name, float value) {
+    uint32_t eax = ctx.eax, ebx = ctx.ebx;
+    ctx.eax = name;
+    ctx.ebx = 4;
+    kernel::CallGuest(ctx, 0x31E90, {std::bit_cast<uint32_t>(value)});
+    ctx.eax = eax;
+    ctx.ebx = ebx;
+}
+
+void SetByteKey(X86Context& ctx, uint32_t name, uint8_t value) {
+    uint32_t eax = ctx.eax, ebx = ctx.ebx;
+    ctx.eax = name;
+    ctx.ebx = 4;
+    kernel::CallGuest(ctx, 0x31F00, {uint32_t(value)});
+    ctx.eax = eax;
+    ctx.ebx = ebx;
+}
+
+// Same folder Loaded() gives E:. Instance 0 and 1 use saves. --instance N uses savesN.
+std::string SaveFolder() {
+    std::string name = "saves";
+    if (app::Instance() > 1) name += std::to_string(app::Instance());
+    return name;
+}
+
+struct SavedLevels {
+    float music = 1, spotter = 1, effects = 1, sound = 0;
+    float tire = 1, video = 1, fidelity = 1, quality = 0, race = 1;
+    uint8_t enabled = 1;
+    bool have_enabled = false, have_sound = false;
+    bool have_tire = false, have_video = false, have_fidelity = false, have_quality = false, have_race = false;
+    std::string label;
+};
+
+// Newest gameinfo.dat under this instance's UDATA. Reading the file does not open the console save device.
+bool ReadSavedVolumes(SavedLevels& out) {
+    std::string folder = SaveFolder();
+    std::filesystem::path root = app::ExeDir() / folder / "UDATA";
+    std::error_code walk;
+    std::filesystem::path best;
+    std::filesystem::file_time_type newest{};
+    for (const auto& title : std::filesystem::directory_iterator(root, walk)) {
+        if (walk) break;
+        for (const auto& profile : std::filesystem::directory_iterator(title, walk)) {
+            std::filesystem::path info = profile.path() / "gameinfo.dat";
+            if (!std::filesystem::is_regular_file(info)) continue;
+            auto when = std::filesystem::last_write_time(info, walk);
+            if (walk) {
+                walk.clear();
+                continue;
+            }
+            if (best.empty() || when > newest) {
+                best = info;
+                newest = when;
+                    out.label = folder + "/" + profile.path().filename().string();
+            }
+        }
+    }
+    if (best.empty()) return false;
+    std::ifstream in(best, std::ios::binary);
+    std::vector<uint8_t> file((std::istreambuf_iterator<char>(in)), {});
+    if (file.size() < 64) return false;
+    bool music_ok = SavedFloat(file, "music_volume", out.music);
+    bool spot_ok = SavedFloat(file, "spotter_volume", out.spotter);
+    bool fx_ok = SavedFloat(file, "effects_volume", out.effects);
+    out.have_sound = SavedFloat(file, "sound_mode", out.sound);
+    out.have_tire = SavedFloat(file, "tire_volume", out.tire);
+    out.have_video = SavedFloat(file, "video_volume", out.video);
+    out.have_fidelity = SavedFloat(file, "fidelity", out.fidelity);
+    out.have_quality = SavedFloat(file, "quality", out.quality);
+    out.have_race = SavedFloat(file, "race_music_enabled", out.race);
+    float on = 1.0f;
+    out.have_enabled = SavedFloat(file, "music_enabled", on);
+    out.enabled = on >= 0.5f ? 1 : 0;
+    return music_ok || spot_ok || fx_ok || out.have_sound;
+}
+
+// The same bits 0xFFEE0 writes, plus the live race-music copies a race start reads.
+bool g_startup_ok = false;
+SavedLevels g_saved;
+
+void StoreFloat(X86Context& ctx, uint32_t key, uint32_t slot, float value) {
+    SetFloatKey(ctx, key, value);
+    kernel::W32(slot, std::bit_cast<uint32_t>(value));
+}
+
+void ApplyVolumeBits(X86Context& ctx) {
+    if (!g_startup_ok) return;
+    // Music off in the save means every music reader, including a race, sees silence.
+    float music = (g_saved.have_enabled && g_saved.enabled == 0) ? 0.0f : g_saved.music;
+    StoreFloat(ctx, kMusicKey, kMusicSlider, music);
+    StoreFloat(ctx, kSpotterKey, kSpotterSlider, g_saved.spotter);
+    StoreFloat(ctx, kEffectsKey, kEffectsSlider, g_saved.effects);
+    if (g_saved.have_enabled) {
+        SetByteKey(ctx, kEnabledKey, g_saved.enabled);
+        *static_cast<uint8_t*>(kernel::HostPtr(0x290D80)) = g_saved.enabled;
+    }
+    if (g_saved.have_fidelity) StoreFloat(ctx, kFidelityKey, kFidelity, g_saved.fidelity);
+    if (g_saved.have_quality) StoreFloat(ctx, kQualityKey, kQuality, g_saved.quality);
+    if (g_saved.have_tire) StoreFloat(ctx, kTireKey, kTireSlider, g_saved.tire);
+    if (g_saved.have_video) StoreFloat(ctx, kVideoKey, kVideoSlider, g_saved.video);
+    if (g_saved.have_race) StoreFloat(ctx, kRaceKey, kRaceEnabled, g_saved.race);
+    if (g_saved.have_sound) {
+        SetFloatKey(ctx, kSoundKey, g_saved.sound);
+        int mode = int(std::lround(g_saved.sound));
+        if (mode < 0 || mode > 2) mode = 0;
+        kernel::W32(kSoundMode, uint32_t(mode));
+    }
+    kernel::W32(kMusicLevel, std::bit_cast<uint32_t>(music));
+    kernel::W32(kRaceGain, std::bit_cast<uint32_t>(music));
+    if (g_saved.have_race) *static_cast<uint8_t*>(kernel::HostPtr(kRaceEnabledLive)) = g_saved.race >= 0.5f ? 1 : 0;
+    kernel::W32(kEffectsLevel, std::bit_cast<uint32_t>(g_saved.effects));
+    kernel::CallGuest(ctx, 0xAFBF0, {std::bit_cast<uint32_t>(g_saved.effects)});
+    ApplyMusic();
+    ApplySpotter();
 }
 
 // Same call the load screen makes. The hook on 0xFFEE0 then pushes the sliders to the voices.
@@ -386,17 +570,52 @@ void ApplyStartupVolume(X86Context& ctx, const char* why) {
         return;
     }
     kernel::CallGuest(ctx, 0xFFEE0, nullptr, 0);
-    float music = std::bit_cast<float>(kernel::R32(0x290D84));
-    float spot = std::bit_cast<float>(kernel::R32(0x290D78));
-    LOGR("volume: applied saved levels at %s music %.2f announcer %.2f", why, music, spot);
+    g_saved.music = std::bit_cast<float>(kernel::R32(kMusicSlider));
+    g_saved.spotter = std::bit_cast<float>(kernel::R32(kSpotterSlider));
+    g_saved.effects = std::bit_cast<float>(kernel::R32(kEffectsSlider));
+    g_saved.enabled = *static_cast<uint8_t*>(kernel::HostPtr(0x290D80));
+    g_saved.have_enabled = true;
+    g_startup_ok = true;
+    LOGR("volume: applied saved levels at %s music %.2f announcer %.2f effects %.2f enabled %u", why, g_saved.music,
+         g_saved.spotter, g_saved.effects, g_saved.enabled);
 }
 
-// Creates the menu music and tries to set its volume through a pointer that is still null.
+// Creates the menu music. The save device is not open yet: Press Start does that itself.
+// The levels are read from gameinfo.dat and written to the sliders, with no guest save call.
 X86_EXTERN_FUNC(__imp__sub_000AEBC0);
 X86_FUNC(sub_000AEBC0) {
-    ApplyStartupVolume(ctx, "music start");
     __imp__sub_000AEBC0(ctx, base);
-    if (g_volumes_loaded) ApplyMusic();
+    if (!game::Opt().startup_volume) return;
+    // The main menu creates music again and writes the defaults back into the keys.
+    // Put the saved levels back after every create, not only the first.
+    if (!g_startup_ok) {
+        if (ReadSavedVolumes(g_saved)) {
+            g_startup_ok = true;
+            LOGR("volume: read %s music %.2f announcer %.2f effects %.2f sound %.2f race %.2f enabled %u",
+                 g_saved.label.c_str(), g_saved.music, g_saved.spotter, g_saved.effects, g_saved.sound, g_saved.race,
+                 g_saved.enabled);
+        } else {
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                LOGR("volume: no saved levels");
+            }
+        }
+    }
+    if (!g_startup_ok) return;
+    ApplyVolumeBits(ctx);
+    g_volumes_loaded = true;
+}
+
+// Press Start returns into this. It stops the title music and reloads sound from the live globals,
+// which are still the defaults, so the reload writes those defaults over the saved keys.
+X86_EXTERN_FUNC(__imp__sub_00011510);
+X86_FUNC(sub_00011510) {
+    __imp__sub_00011510(ctx, base);
+    if (!game::Opt().startup_volume || !g_startup_ok) return;
+    ApplyVolumeBits(ctx);
+    LOGR("volume: menu bits music %.2f announcer %.2f effects %.2f sound %.2f race %.2f enabled %u", g_saved.music,
+         g_saved.spotter, g_saved.effects, g_saved.sound, g_saved.race, g_saved.enabled);
 }
 
 // Starts the announcer from spotter_volume. Run it again from the slider in case this happened first.
@@ -409,10 +628,18 @@ X86_FUNC(sub_000CC8F0) {
 void RestoreFeats(X86Context& ctx, const char* why, bool force);
 
 // Parses gameinfo.dat. Career state lands here. Volume stays at the slider default until 0xFFEE0.
+// Only the game calls this, once it has opened the save device itself.
 X86_EXTERN_FUNC(__imp__sub_0002A8E0);
 X86_FUNC(sub_0002A8E0) {
     __imp__sub_0002A8E0(ctx, base);
-    if ((ctx.eax & 0xFF) == 0) return;
+    if ((ctx.eax & 0xFF) == 0) {
+        static bool logged = false;
+        if (!logged && game::Opt().startup_volume) {
+            logged = true;
+            LOGR("volume: profile load failed");
+        }
+        return;
+    }
     if (game::Opt().startup_volume && VolumeKeysLive()) {
         g_volumes_loaded = false;
         ApplyStartupVolume(ctx, "profile load");

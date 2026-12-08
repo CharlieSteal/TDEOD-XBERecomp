@@ -21,6 +21,8 @@ struct Options {
     bool startup_volume = true;
     // OR feat-mask bit 0 for one career race, then put the bit back. Action already does this itself.
     bool career_feats = false;
+    // Skip logos.xmv and the random event clip that follows it. The menu eye-catch and picked clips still play.
+    bool skip_intro = false;
     // Keep the eight equipped-feat slots in settings.toml and put them back when the feats screen builds.
     bool remember_feats = false;
     uint8_t equipped_feats[8] = {};
