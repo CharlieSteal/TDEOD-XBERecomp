@@ -48,8 +48,8 @@ ImVec4 Rgb(uint32_t rgb, float alpha = 1.0f) {
     return ImVec4(((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, alpha);
 }
 
-// Pushed only while the panel is open. The title is the one yellow element. Controls
-// are the green-grey plate. The logo red is not used here.
+// Pushed only while the panel is open. The title is the one yellow element. Tabs and
+// controls are the green-grey plate. The logo red is not used here.
 void PushStyle() {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, Rgb(palette::kMetalDark));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, Rgb(palette::kMetal));
@@ -72,31 +72,126 @@ void PushStyle() {
     ImGui::PushStyleColor(ImGuiCol_CheckMark, Rgb(palette::kChrome));
     ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, Rgb(palette::kMetal));
     ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, Rgb(palette::kGunmetal));
+    ImGui::PushStyleColor(ImGuiCol_Tab, Rgb(palette::kMetalDark));
+    ImGui::PushStyleColor(ImGuiCol_TabHovered, Rgb(palette::kMetalRaised));
+    ImGui::PushStyleColor(ImGuiCol_TabSelected, Rgb(palette::kMetalRaised));
+    ImGui::PushStyleColor(ImGuiCol_TabSelectedOverline, Rgb(palette::kChrome));
+    ImGui::PushStyleColor(ImGuiCol_TabDimmed, Rgb(palette::kMetalDark));
+    ImGui::PushStyleColor(ImGuiCol_TabDimmedSelected, Rgb(palette::kMetal));
+    ImGui::PushStyleColor(ImGuiCol_TabDimmedSelectedOverline, Rgb(palette::kChrome));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_TabRounding, 0.0f);
     float scale = g_scale.applied;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f * scale, 14.0f * scale));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f * scale, 8.0f * scale));
 }
 
 void PopStyle() {
-    ImGui::PopStyleVar(4);
-    ImGui::PopStyleColor(21);
+    ImGui::PopStyleVar(5);
+    ImGui::PopStyleColor(28);
 }
 
-void Heading(const char* text) {
-    ImGui::PushStyleColor(ImGuiCol_Text, Rgb(palette::kChrome));
+bool OnScreen(ImVec2 pos, ImVec2 size, ImVec2 view) {
+    return pos.x >= -0.5f && pos.y >= -0.5f && pos.x + size.x <= view.x + 0.5f && pos.y + size.y <= view.y + 0.5f;
+}
+
+bool Covers(ImVec2 pos, ImVec2 size, ImVec2 item_min, ImVec2 item_max) {
+    return pos.x < item_max.x && pos.x + size.x > item_min.x && pos.y < item_max.y && pos.y + size.y > item_min.y;
+}
+
+ImVec2 ClampTip(ImVec2 pos, ImVec2 size, ImVec2 view) {
+    pos.x = std::clamp(pos.x, 0.0f, std::max(0.0f, view.x - size.x));
+    pos.y = std::clamp(pos.y, 0.0f, std::max(0.0f, view.y - size.y));
+    return pos;
+}
+
+float CoverArea(ImVec2 pos, ImVec2 size, ImVec2 item_min, ImVec2 item_max) {
+    float x = std::max(0.0f, std::min(pos.x + size.x, item_max.x) - std::max(pos.x, item_min.x));
+    float y = std::max(0.0f, std::min(pos.y + size.y, item_max.y) - std::max(pos.y, item_min.y));
+    return x * y;
+}
+
+// Right, then left, then below, then above. The first spot that is fully on screen and
+// clear of the control wins. If none does, the same order is clamped into the viewport,
+// still skipping a spot that would land on the control.
+ImVec2 PlaceTip(ImVec2 item_min, ImVec2 item_max, ImVec2 size, ImVec2 view, float gap) {
+    float ih = item_max.y - item_min.y;
+    ImVec2 spots[4] = {
+        ImVec2(item_max.x + gap, item_min.y + (ih - size.y) * 0.5f),
+        ImVec2(item_min.x - gap - size.x, item_min.y + (ih - size.y) * 0.5f),
+        ImVec2(item_min.x, item_max.y + gap),
+        ImVec2(item_min.x, item_min.y - gap - size.y),
+    };
+    for (ImVec2 pos : spots)
+        if (OnScreen(pos, size, view) && !Covers(pos, size, item_min, item_max)) return pos;
+    for (ImVec2 pos : spots) {
+        pos = ClampTip(pos, size, view);
+        if (!Covers(pos, size, item_min, item_max)) return pos;
+    }
+    ImVec2 best = ClampTip(spots[0], size, view);
+    float least = CoverArea(best, size, item_min, item_max);
+    for (int i = 1; i < 4; i++) {
+        ImVec2 pos = ClampTip(spots[i], size, view);
+        float area = CoverArea(pos, size, item_min, item_max);
+        if (area < least) {
+            least = area;
+            best = pos;
+        }
+    }
+    return best;
+}
+
+// The item rectangle includes the title and the control. The timer is not shared, so a
+// new setting waits its own second. A combo popup blocks the hover, and the popup check
+// drops the tip immediately even if the pointer is still over the closed frame.
+void Tip(const char* text, bool combo = false) {
+    if (!text || !text[0]) return;
+    if (combo && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) return;
+    ImGuiStyle& style = ImGui::GetStyle();
+    float delay = style.HoverDelayNormal;
+    style.HoverDelayNormal = 1.0f;
+    bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_NoSharedDelay);
+    style.HoverDelayNormal = delay;
+    if (!hovered) return;
+
+    float scale = g_scale.applied;
+    ImVec2 pad(10.0f * scale, 8.0f * scale);
+    float border = style.WindowBorderSize;
+    ImVec2 view = ImGui::GetIO().DisplaySize;
+    float room = std::max(40.0f, view.x - 8.0f * scale);
+    float wrap = std::min(280.0f * scale, std::max(40.0f, room - pad.x * 2.0f - border * 2.0f));
+    ImVec2 text_size = ImGui::CalcTextSize(text, nullptr, false, wrap);
+    ImVec2 size(std::ceil(text_size.x + pad.x * 2.0f + border * 2.0f + 2.0f),
+                std::ceil(text_size.y + pad.y * 2.0f + border * 2.0f + 2.0f));
+    size.x = std::min(size.x, std::max(1.0f, view.x));
+    size.y = std::min(size.y, std::max(1.0f, view.y));
+    ImVec2 pos = PlaceTip(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), size, view, 8.0f * scale);
+
+    ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, pad);
+    ImGui::BeginTooltip();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + wrap);
     ImGui::TextUnformatted(text);
-    ImGui::PopStyleColor();
-    ImGui::Separator();
+    ImGui::PopTextWrapPos();
+    ImGui::EndTooltip();
+    ImGui::PopStyleVar();
 }
 
-bool Combo(const char* label, int& index, const char* items) {
-    return ImGui::Combo(label, &index, items);
+bool Combo(const char* label, int& index, const char* items, const char* tip = nullptr) {
+    bool changed = ImGui::Combo(label, &index, items);
+    Tip(tip, true);
+    return changed;
+}
+
+void Check(const char* label, bool* value, const char* tip) {
+    if (ImGui::Checkbox(label, value)) app::Save();
+    Tip(tip);
 }
 
 void DisplayPage(app::Settings& s) {
-    Heading("DISPLAY");
+    ImGui::Spacing();
     int mode = int(s.display_mode);
     if (Combo("Window", mode, "Fullscreen\0Borderless\0Windowed\0")) {
         s.display_mode = app::DisplayMode(mode);
@@ -109,41 +204,38 @@ void DisplayPage(app::Settings& s) {
     // so a half-typed size does not resize the game on every digit.
     if (ImGui::InputInt("Width", &width)) s.width = uint32_t(std::clamp(width, 0, 16384));
     bool size = ImGui::IsItemDeactivatedAfterEdit();
+    Tip("0 by 0 uses the desktop size.");
     if (ImGui::InputInt("Height", &height)) s.height = uint32_t(std::clamp(height, 0, 16384));
     size = ImGui::IsItemDeactivatedAfterEdit() || size;
+    Tip("0 by 0 uses the desktop size.");
     if (size) {
         app::ApplyDisplay();
         app::Save();
     }
-    ImGui::TextDisabled("0 by 0 uses the desktop size.");
     int scale = int(s.render_percent);
     if (ImGui::SliderInt("Render scale", &scale, 20, 200, "%d%%")) s.render_percent = uint32_t(scale);
     if (ImGui::IsItemDeactivatedAfterEdit()) app::Save();
     int cap = int(s.fps_cap);
-    if (ImGui::InputInt("Frame cap", &cap)) s.fps_cap = uint32_t(std::max(cap, 0));
+    if (ImGui::InputInt("Frame cap (Experimental)", &cap)) s.fps_cap = uint32_t(std::max(cap, 0));
     if (ImGui::IsItemDeactivatedAfterEdit()) app::Save();
-    ImGui::TextDisabled("0 is unlimited. 1 follows the monitor.");
+    Tip("0 is unlimited. 1 follows the monitor.");
     if (ImGui::Checkbox("VSync", &s.vsync)) app::Save();
     int aspect = int(s.aspect);
-    if (Combo("Aspect", aspect, "4:3\0" "16:9\0")) {
+    if (Combo("Aspect", aspect, "4:3\0" "16:9\0", "The game's own layout. It reads this at launch.")) {
         s.aspect = app::Aspect(aspect);
         app::Save();
     }
-    ImGui::TextDisabled("The game's own layout. It reads this at launch.");
-    if (ImGui::Checkbox("Stretch", &s.stretch)) app::Save();
-    ImGui::TextDisabled("Fills the window. Off keeps the aspect and adds bars.");
+    Check("Stretch", &s.stretch, "Fills the window. Off keeps the aspect and adds bars.");
     int fmv = int(s.fmv_aspect);
-    if (Combo("FMV aspect", fmv, "Stretch\0" "4:3\0")) {
+    if (Combo("FMV aspect", fmv, "Stretch\0" "4:3\0", "Videos are 4:3. Stretch fills the game picture, as 16:9 mode did.")) {
         s.fmv_aspect = app::FmvAspect(fmv);
         app::Save();
     }
-    ImGui::TextDisabled("Videos are 4:3. Stretch fills the game picture, as 16:9 mode did.");
     int aa = int(s.anti_alias);
-    if (Combo("Anti-aliasing", aa, "Off\0SMAA\0FXAA\0")) {
+    if (Combo("Anti-aliasing", aa, "Off\0SMAA\0FXAA\0", "Smooths the frame before it is scaled. Off is the game.")) {
         s.anti_alias = app::AntiAlias(aa);
         app::Save();
     }
-    ImGui::TextDisabled("Smooths the frame before it is scaled. Off is the game.");
     static const uint32_t kAniso[] = {0, 2, 4, 8, 16};
     int aniso = -1;
     for (int i = 0; i < 5; i++)
@@ -163,14 +255,15 @@ void DisplayPage(app::Settings& s) {
         s.renderer = app::Renderer(renderer);
         app::Save();
     }
-}
-
-void AudioPage(app::Settings& s) {
-    Heading("AUDIO");
-    int output = int(s.audio_output);
-    if (Combo("Output", output, "Automatic\0Stereo\0" "5.1\0" "Mono\0")) {
-        s.audio_output = uint32_t(std::clamp(output, 0, int(audio::kOutputMono)));
-        audio::SetOutputMode(s.audio_output);
+    Check("Max Vehicle LOD", &game::Opt().vehicle_lod, "Cars on screen use their finest loaded mesh.");
+    static const float kShadow[] = {1.0f, 2.0f, 3.0f, 4.0f};
+    float reach = game::SnapShadowDistance(game::Opt().shadow_distance);
+    int shadow = 0;
+    for (int i = 0; i < 4; i++)
+        if (kShadow[i] == reach) shadow = i;
+    if (Combo("Shadow distance", shadow, "1x\0" "2x\0" "3x\0" "4x\0",
+              "Blob and track shadows stay visible farther. 1x is the game.")) {
+        game::Opt().shadow_distance = kShadow[shadow];
         app::Save();
     }
 }
@@ -184,6 +277,31 @@ void OverlayScale() {
         game::Opt().overlay_scale = kSteps[index];
         app::Save();
     }
+}
+
+void GeneralPage(app::Settings& s) {
+    ImGui::Spacing();
+    OverlayScale();
+    int output = int(s.audio_output);
+    if (Combo("Audio output", output, "Automatic\0Stereo\0" "5.1\0" "Mono\0")) {
+        s.audio_output = uint32_t(std::clamp(output, 0, int(audio::kOutputMono)));
+        audio::SetOutputMode(s.audio_output);
+        app::Save();
+    }
+    Check("Pause game when overlay opens", &game::Opt().pause_on_overlay,
+          "Sends Start once, only in a race that is not already paused.");
+}
+
+void EnhancementsPage() {
+    ImGui::Spacing();
+    Check("Apply saved volume at startup", &game::Opt().startup_volume,
+          "Vanilla bug fix: Applies the saved music, announcer, effects, and sound mode on launch.");
+    Check("Feats in career races", &game::Opt().career_feats,
+          "Allow feats (unlockable gameplay modifiers) in career mode races. Enable them in the main menu.");
+    Check("Remember equipped feats", &game::Opt().remember_feats,
+          "Stores the eight feat slots in settings.toml and puts them back.");
+    Check("Skip intro FMVs", &game::Opt().skip_intro,
+          "Skips the logo reel and the clip after it. The menu eye-catch still plays.");
 }
 
 // ImGui truncates a constrained window size. At 1.5x, 2.5x and 3.5x the font height
@@ -223,35 +341,28 @@ void Panel(double fps) {
         ImGui::TextUnformatted("SETTINGS");
         ImGui::PopStyleColor();
         ImGui::TextDisabled("F10 closes this panel.  %.0f fps", fps);
-        OverlayScale();
         ImGui::Spacing();
-        DisplayPage(app::Get());
-        ImGui::Spacing();
-        AudioPage(app::Get());
-        ImGui::Spacing();
-        Heading("ENHANCEMENTS");
-        if (ImGui::Checkbox("Vehicle LOD", &game::Opt().vehicle_lod)) app::Save();
-        ImGui::TextDisabled("Cars on screen use their finest loaded mesh.");
-        static const float kShadow[] = {1.0f, 2.0f, 3.0f, 4.0f};
-        float reach = game::SnapShadowDistance(game::Opt().shadow_distance);
-        int shadow = 0;
-        for (int i = 0; i < 4; i++)
-            if (kShadow[i] == reach) shadow = i;
-        if (Combo("Shadow distance", shadow, "1x\0" "2x\0" "3x\0" "4x\0")) {
-            game::Opt().shadow_distance = kShadow[shadow];
-            app::Save();
+        if (ImGui::BeginTabBar("overlay-tabs", ImGuiTabBarFlags_NoTooltip | ImGuiTabBarFlags_FittingPolicyResizeDown |
+                                                    ImGuiTabBarFlags_DrawSelectedOverline)) {
+            if (ImGui::BeginTabItem("General")) {
+                GeneralPage(app::Get());
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Display")) {
+                DisplayPage(app::Get());
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Controls")) {
+                ImGui::Spacing();
+                ImGui::TextDisabled("No options yet");
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Enhancements")) {
+                EnhancementsPage();
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
         }
-        ImGui::TextDisabled("Blob and track shadows stay visible farther. 1x is the game.");
-        if (ImGui::Checkbox("Pause game when overlay opens", &game::Opt().pause_on_overlay)) app::Save();
-        ImGui::TextDisabled("Sends Start once, only in a race that is not already paused.");
-        if (ImGui::Checkbox("Apply saved volume at startup", &game::Opt().startup_volume)) app::Save();
-        ImGui::TextDisabled("Pushes the saved music and announcer levels when the profile loads.");
-        if (ImGui::Checkbox("Feats in career races", &game::Opt().career_feats)) app::Save();
-        ImGui::TextDisabled("Allow feats (unlockable gameplay modifiers) in career mode races. Enable them in the main menu.");
-        if (ImGui::Checkbox("Skip intro FMVs", &game::Opt().skip_intro)) app::Save();
-        ImGui::TextDisabled("Skips the logo reel and the clip after it. The menu eye-catch still plays.");
-        if (ImGui::Checkbox("Remember equipped feats", &game::Opt().remember_feats)) app::Save();
-        ImGui::TextDisabled("Stores the eight feat slots in settings.toml and puts them back.");
     }
     ImGui::End();
     PopStyle();
