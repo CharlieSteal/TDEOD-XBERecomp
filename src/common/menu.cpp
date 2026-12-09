@@ -193,7 +193,8 @@ void Check(const char* label, bool* value, const char* tip) {
 void DisplayPage(app::Settings& s) {
     ImGui::Spacing();
     int mode = int(s.display_mode);
-    if (Combo("Window", mode, "Fullscreen\0Borderless\0Windowed\0")) {
+    if (Combo("Display mode", mode, "Fullscreen\0Borderless\0Windowed\0",
+              "How the game window is shown. Changes apply right away. Exclusive fullscreen only applies when Width and Height are both set and differ from the desktop.\n\nDefault: Borderless")) {
         s.display_mode = app::DisplayMode(mode);
         app::ApplyDisplay();
         app::Save();
@@ -204,10 +205,10 @@ void DisplayPage(app::Settings& s) {
     // so a half-typed size does not resize the game on every digit.
     if (ImGui::InputInt("Width", &width)) s.width = uint32_t(std::clamp(width, 0, 16384));
     bool size = ImGui::IsItemDeactivatedAfterEdit();
-    Tip("0 by 0 uses the desktop size.");
+    Tip("Window width in pixels. If Width or Height is 0, the desktop size is used for both.\n\nDefault: 0");
     if (ImGui::InputInt("Height", &height)) s.height = uint32_t(std::clamp(height, 0, 16384));
     size = ImGui::IsItemDeactivatedAfterEdit() || size;
-    Tip("0 by 0 uses the desktop size.");
+    Tip("Window height in pixels. If Width or Height is 0, the desktop size is used for both.\n\nDefault: 0");
     if (size) {
         app::ApplyDisplay();
         app::Save();
@@ -215,28 +216,34 @@ void DisplayPage(app::Settings& s) {
     int scale = int(s.render_percent);
     if (ImGui::SliderInt("Render scale", &scale, 20, 200, "%d%%")) s.render_percent = uint32_t(scale);
     if (ImGui::IsItemDeactivatedAfterEdit()) app::Save();
+    Tip("How large the game is drawn before it is shown in the window. Lower can improve performance; higher looks sharper.\n\nDefault: 100%");
     int cap = int(s.fps_cap);
     if (ImGui::InputInt("Frame cap (Experimental)", &cap)) s.fps_cap = uint32_t(std::max(cap, 0));
     if (ImGui::IsItemDeactivatedAfterEdit()) app::Save();
-    Tip("0 is unlimited. 1 follows the monitor.");
+    Tip("Limits frames drawn per second. 0 is uncapped; 1 matches your monitor. Any cap other than 60 is untested and may be unstable.\n\nDefault: 60");
     if (ImGui::Checkbox("VSync", &s.vsync)) app::Save();
+    Tip("Matches the display to your monitor refresh to reduce tearing.\n\nDefault: On");
     int aspect = int(s.aspect);
-    if (Combo("Aspect", aspect, "4:3\0" "16:9\0", "The game's own layout. It reads this at launch.")) {
+    if (Combo("Aspect ratio", aspect, "4:3\0" "16:9\0",
+              "The game's 4:3 or 16:9 layout. Picture fit updates right away. Menus need a game restart to apply.\n\nDefault: 16:9")) {
         s.aspect = app::Aspect(aspect);
         app::Save();
     }
-    Check("Stretch", &s.stretch, "Fills the window. Off keeps the aspect and adds bars.");
+    Check("Stretch", &s.stretch, "Fill the window with the picture. Off keeps the aspect ratio and adds black bars.\n\nDefault: Off");
     int fmv = int(s.fmv_aspect);
-    if (Combo("FMV aspect", fmv, "Stretch\0" "4:3\0", "Videos are 4:3. Stretch fills the game picture, as 16:9 mode did.")) {
+    if (Combo("FMV aspect", fmv, "Stretch\0" "4:3\0",
+              "Movies are 4:3. Stretch fills the game picture (original widescreen behavior). 4:3 keeps the movie shape and centers it.\n\nDefault: Stretch")) {
         s.fmv_aspect = app::FmvAspect(fmv);
         app::Save();
     }
     int aa = int(s.anti_alias);
-    if (Combo("Anti-aliasing", aa, "Off\0SMAA\0FXAA\0", "Smooths the frame before it is scaled. Off is the game.")) {
+    if (Combo("Anti-aliasing", aa, "Off\0SMAA\0FXAA\0",
+              "Smooths jagged edges before the picture is scaled up.\n\nDefault: Off")) {
         s.anti_alias = app::AntiAlias(aa);
         app::Save();
     }
     static const uint32_t kAniso[] = {0, 2, 4, 8, 16};
+    const char* aniso_tip = "Sharpens textures viewed at an angle. Game default uses the game's original filtering.\n\nDefault: Game default";
     int aniso = -1;
     for (int i = 0; i < 5; i++)
         if (kAniso[i] == s.aniso) aniso = i;
@@ -246,23 +253,26 @@ void DisplayPage(app::Settings& s) {
             s.aniso = uint32_t(std::max(value, 0));
             app::Save();
         }
-    } else if (Combo("Anisotropic filtering", aniso, "As the game asks\0" "2x\0" "4x\0" "8x\0" "16x\0")) {
+        Tip(aniso_tip);
+    } else if (Combo("Anisotropic filtering", aniso, "Game default\0" "2x\0" "4x\0" "8x\0" "16x\0", aniso_tip)) {
         s.aniso = kAniso[aniso];
         app::Save();
     }
     int renderer = int(s.renderer);
-    if (Combo("Renderer", renderer, "Direct3D 11\0Direct3D 12\0Vulkan\0")) {
+    if (Combo("Renderer", renderer, "Direct3D 11\0Direct3D 12\0Vulkan\0",
+              "Graphics API used to draw the game. Applies on the next frame. If the chosen one cannot start, another is tried.\n\nDefault: Direct3D 12 (Vulkan on Wine/Proton)")) {
         s.renderer = app::Renderer(renderer);
         app::Save();
     }
-    Check("Max Vehicle LOD", &game::Opt().vehicle_lod, "Cars on screen use their finest loaded mesh.");
+    Check("Max vehicle detail", &game::Opt().vehicle_lod,
+          "Cars on screen use their highest level of detail. Off uses the game's original distant LOD models. May lower performance.\n\nDefault: Off");
     static const float kShadow[] = {1.0f, 2.0f, 3.0f, 4.0f};
     float reach = game::SnapShadowDistance(game::Opt().shadow_distance);
     int shadow = 0;
     for (int i = 0; i < 4; i++)
         if (kShadow[i] == reach) shadow = i;
     if (Combo("Shadow distance", shadow, "1x\0" "2x\0" "3x\0" "4x\0",
-              "Blob and track shadows stay visible farther. 1x is the game.")) {
+              "How far player and opponent car shadows stay visible. 1x matches the original game. Does not change track or prop shadows.\n\nDefault: 1x")) {
         game::Opt().shadow_distance = kShadow[shadow];
         app::Save();
     }
@@ -273,7 +283,8 @@ void OverlayScale() {
     float scale = game::SnapOverlayScale(game::Opt().overlay_scale);
     int index = int(std::lround(scale * 2.0f)) - 1;
     index = std::clamp(index, 0, 7);
-    if (Combo("Overlay scale", index, "0.5x\0" "1x\0" "1.5x\0" "2x\0" "2.5x\0" "3x\0" "3.5x\0" "4x\0")) {
+    if (Combo("Overlay scale", index, "0.5x\0" "1x\0" "1.5x\0" "2x\0" "2.5x\0" "3x\0" "3.5x\0" "4x\0",
+              "Size of this settings panel. 1x is the normal layout size.\n\nDefault: 1x")) {
         game::Opt().overlay_scale = kSteps[index];
         app::Save();
     }
@@ -283,25 +294,26 @@ void GeneralPage(app::Settings& s) {
     ImGui::Spacing();
     OverlayScale();
     int output = int(s.audio_output);
-    if (Combo("Audio output", output, "Automatic\0Stereo\0" "5.1\0" "Mono\0")) {
+    if (Combo("Audio output", output, "Automatic\0Stereo\0" "5.1\0" "Mono\0",
+              "Speaker layout for game audio. Automatic follows your system.\n\nDefault: Automatic")) {
         s.audio_output = uint32_t(std::clamp(output, 0, int(audio::kOutputMono)));
         audio::SetOutputMode(s.audio_output);
         app::Save();
     }
     Check("Pause game when overlay opens", &game::Opt().pause_on_overlay,
-          "Sends Start once, only in a race that is not already paused.");
+          "Pauses a live race when you open this panel. Does nothing in menus, or if the race is already paused.\n\nDefault: Off");
 }
 
 void EnhancementsPage() {
     ImGui::Spacing();
     Check("Apply saved volume at startup", &game::Opt().startup_volume,
-          "Vanilla bug fix: Applies the saved music, announcer, effects, and sound mode on launch.");
+          "Vanilla bug fix: Applies the saved volume levels for music, announcer, effects, and sound mode when the game starts.\n\nDefault: On");
     Check("Feats in career races", &game::Opt().career_feats,
-          "Allow feats (unlockable gameplay modifiers) in career mode races. Enable them in the main menu.");
+          "Allow feats (unlockable gameplay modifiers) in career mode races. Enable them in the main menu.\n\nDefault: Off");
     Check("Remember equipped feats", &game::Opt().remember_feats,
-          "Stores the eight feat slots in settings.toml and puts them back.");
-    Check("Skip intro FMVs", &game::Opt().skip_intro,
-          "Skips the logo reel and the clip after it. The menu eye-catch still plays.");
+          "Remembers which feats you had equipped and restores them when the game starts and whenever a profile loads. Does nothing if none were saved.\n\nDefault: Off");
+    Check("Skip intro movies", &game::Opt().skip_intro,
+          "Skips the logo reel and the random clip after it. The short menu intro still plays.\n\nDefault: Off");
 }
 
 // ImGui truncates a constrained window size. At 1.5x, 2.5x and 3.5x the font height
@@ -340,7 +352,7 @@ void Panel(double fps) {
         ImGui::PushStyleColor(ImGuiCol_Text, Rgb(palette::kLogoYellow));
         ImGui::TextUnformatted("SETTINGS");
         ImGui::PopStyleColor();
-        ImGui::TextDisabled("F10 closes this panel.  %.0f fps", fps);
+        ImGui::TextDisabled("F10 closes this panel. %.0f fps", fps);
         ImGui::Spacing();
         if (ImGui::BeginTabBar("overlay-tabs", ImGuiTabBarFlags_NoTooltip | ImGuiTabBarFlags_FittingPolicyResizeDown |
                                                     ImGuiTabBarFlags_DrawSelectedOverline)) {
