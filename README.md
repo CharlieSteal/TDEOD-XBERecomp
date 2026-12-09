@@ -4,11 +4,11 @@ An unofficial native PC port of the original Xbox version of Test Drive: Eve of 
 
 Only supported on Windows for now.
 
-This port is feature-light. It currently offers a vanilla experience that is fully playable from start to finish, rendered at desktop resolution and 60 fps, with basic controller support through SDL3. Most controllers should work. Controls are not currently remappable (yet).
+This port offers a vanilla+ experience that is fully playable from start to finish, rendered at desktop resolution and 60 fps, with basic controller support through SDL3. Most controllers should have sensible default layouts. Controls are not currently remappable beyond the in-game layouts (yet). An F10 settings overlay covers display, audio output, and optional enhancements.
 
 This port was created using the [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp) framework.
 
-I vibe-coded this using Grok 4.7. I will add features and fix bugs for as long as I am interested in this game, but I cannot guarantee support. Feel free to fork.
+I use Grok 4.7 and Sonnet 5.5 to make this port and test every change myself. I will add features and fix bugs for as long as I am interested in this game, but I cannot guarantee support. Feel free to fork.
 
 > [!NOTE]
 > This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
@@ -16,7 +16,7 @@ I vibe-coded this using Grok 4.7. I will add features and fix bugs for as long a
 ## Installation
 
 - Put your USA game files in the `assets` folder. This can be a disc image (`.iso`), or the extracted `default.xbe` with the game's `data` folder beside it.
-- Run `TDEOD.exe`. The first start compiles the game's code for your PC. This only happens once.
+- Run `TDEOD.exe`. The first start compiles the game's code for your PC. This only happens once or after an update.
 
 An extracted `default.xbe` is used instead of any disc image in that folder. When you extract, the `data` folder beside that XBE has to be the full game partition. This disc has one executable, `default.xbe`.
 
@@ -50,17 +50,38 @@ extract-xiso -x -d assets "your-game.iso"
 | Start | Enter or Escape |
 | Select | Right Shift |
 
+### Settings overlay
+
+Press **F10** to open or close the settings panel. It has four tabs: **General**, **Display**, **Controls**, and **Enhancements**. Hover a setting for about a second to see a short tip, including the default. The Controls tab is empty for now. The status line shows the live frame rate.
+
+## Enhancements
+
+These are optional unless noted. Most default to off so the vanilla game stays the default path.
+
+Window mode, resolution, render scale, VSync, and audio output are also in the overlay.
+
+- **Apply saved volume at startup** (on by default) — Vanilla bug fix. Applies the saved volume levels for music, announcer, effects, and sound mode when the game starts. Vanilla did not load volume levels correctly and always applied default values.
+- **Feats in career races** — Allows feats (unlockable gameplay modifiers) in career races. Turn feats on from the main menu. Try a Hardcore career run! Feats do not apply during "Drive Around" in career mode; just the races (TJ's, Troy's, Out of Town).
+- **Remember equipped feats** — Restores your last used feat loadout when the game starts and whenever your profile loads. 
+- **Skip intro movies** — Skips the logo reel and the random clip after it. Goes straight to "Press Start".
+- **Anti-aliasing** — Off, SMAA, or FXAA. SMAA usually looks best.
+- **Aspect ratio** — 4:3 or 16:9, with Stretch and FMV aspect options. Picture fit updates right away; menus need a game restart.
+- **Pause when the overlay opens** — Can pause a live race when you open this panel.
+- **Max vehicle detail** — Force highest quality car models.
+- **Shadow distance** — Extends how far player and opponent car shadows stay visible (1x-4x). Track and prop shadows are unchanged.
+- **Anisotropic filtering** — Game default, or force 2x-16x.
+- **Frame cap (experimental)** — Default 60. Anything other than 60 is untested and may be unstable.
+- **Renderer** — Direct3D 11, Direct3D 12, or Vulkan. Default on Windows is Direct3D 12 with fallback to Direct3D 11, Vulkan on Wine/Proton.
+
+## Known bugs and limitations
+
+- Aspect ratio choices are 4:3 and 16:9 only.
+- Frame cap values other than 60 are untested and may be unstable.
+- Shadow distance does not scale track or prop shadows.
+
 ## Planned
 
-These are not in the current build.
-
-### Phase 2 — Enhancements
-
-An F10 settings overlay, resolution and render scale, widescreen or 4:3 presentation, v-sync and frame-cap controls, an FPS counter, anisotropic filtering, switching the renderer, texture dump and replacement, and audio output mode. After the game functions are identified: ambient occlusion, shadow-map size, LOD and draw distance, extra texture filtering, a fixed simulation step, mix-bus volumes, and pad rebinding with button glyphs.
-
-### Phase 3 — Mods
-
-Physics and difficulty settings, vehicle engine sound chooser by model, optional Direct3D 12 ray tracing, optional manual gear shifting, etc.
+- Remappable controls.
 
 ## System Requirements
 
@@ -96,7 +117,7 @@ If the clone was made without submodules:
 git submodule update --init sdk
 ```
 
-`sdk` is [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp).
+`sdk` is the TDEOD branch of [my Xbox XBE Recomp fork](https://github.com/CharlieSteal/XboxXBERecomp/tree/tdeod).
 
 ### 2. Add the Required Game Files
 
@@ -125,3 +146,4 @@ The first configure downloads Zydis, toml++, Dear ImGui, SDL3, the Vulkan header
 - [Xbox XBE Recomp](https://github.com/TGP482/XboxXBERecomp), the recompiler and runtime this is built on.
 - [XenonRecomp](https://github.com/hedge-dev/XenonRecomp) for the overridable function layout and instruction hooks.
 - [Zydis](https://github.com/zyantific/zydis) for decoding x86 instructions, [toml++](https://github.com/marzer/tomlplusplus) for the configs, and [SDL](https://github.com/libsdl-org/SDL) for controllers.
+- [Dear ImGui](https://github.com/ocornut/imgui) for the settings overlay.
