@@ -781,6 +781,44 @@ X86_FUNC(sub_00111F20) {
     WithShadowReach([&] { __imp__sub_00111F20(ctx, base); });
 }
 
+// Camera globals the occlusion pass reads. The multiply runs once, after the vehicle meshes.
+constexpr uint32_t kAoScaleX = 0x2972C0;
+constexpr uint32_t kAoScaleY = 0x2972BC;
+constexpr uint32_t kAoNear = 0x297274;
+constexpr uint32_t kAoFar = 0x2972D4;
+
+void ApplyAmbientOcclusion() {
+    uint32_t mode = game::Opt().ambient_occlusion;
+    if (mode == 0 || mode > 2) return;
+    float scale_x = GuestFloat(kAoScaleX);
+    float scale_y = GuestFloat(kAoScaleY);
+    float near_z = GuestFloat(kAoNear);
+    float far_z = GuestFloat(kAoFar);
+    if (!std::isfinite(scale_x) || !std::isfinite(scale_y) || std::fabs(scale_x) < 1.0e-4f ||
+        std::fabs(scale_y) < 1.0e-4f)
+        return;
+    if (!std::isfinite(near_z) || !std::isfinite(far_z) || !(near_z > 0.0f) || !(far_z > near_z)) return;
+    float depth_scale = far_z / (far_z - near_z);
+    float depth_offset = -near_z * depth_scale;
+    float strength = std::clamp(game::Opt().ao_strength, 0.0f, 2.0f);
+    if (!(strength > 0.0f)) return;
+    const float p[12] = {1.0f / scale_x, 1.0f / scale_y, 0, 0, depth_offset, depth_scale, 0, 0, 0,
+                         mode == 2 ? 1.0f : 0.0f, 1.0f, strength};
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        LOGR("occlusion: scale %.3f %.3f near %.2f far %.2f mode %u", scale_x, scale_y, near_z, far_z, mode);
+    }
+    d3d::Occlusion(p);
+}
+
+// After the vehicle meshes. One pass per call. Dust and smoke stay where the game drew them.
+X86_EXTERN_FUNC(__imp__sub_00116FC0);
+X86_FUNC(sub_00116FC0) {
+    __imp__sub_00116FC0(ctx, base);
+    ApplyAmbientOcclusion();
+}
+
 void FeatSlots(uint8_t out[8]) {
     for (int i = 0; i < 8; i++) out[i] = *static_cast<uint8_t*>(kernel::HostPtr(kFeatSlots + i));
 }

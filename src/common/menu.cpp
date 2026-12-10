@@ -242,6 +242,17 @@ void DisplayPage(app::Settings& s) {
         s.anti_alias = app::AntiAlias(aa);
         app::Save();
     }
+    int occlusion = std::clamp(int(game::Opt().ambient_occlusion), 0, 2);
+    if (Combo("Ambient occlusion", occlusion, "Off\0Low\0High\0",
+              "Soft contact shadows where surfaces meet. Low is SSAO. High is GTAO, which is darker and may look better at a lower intensity. Off leaves the picture as the game drew it.\n\nDefault: Off")) {
+        game::Opt().ambient_occlusion = uint32_t(occlusion);
+        app::Save();
+    }
+    int strength = int(std::lround(std::clamp(game::Opt().ao_strength, 0.0f, 2.0f) * 100.0f));
+    if (ImGui::SliderInt("Occlusion strength", &strength, 0, 200, "%d%%"))
+        game::Opt().ao_strength = std::clamp(strength, 0, 200) / 100.0f;
+    if (ImGui::IsItemDeactivatedAfterEdit()) app::Save();
+    Tip("How strongly those contact shadows darken the scene. 100% is the normal amount.\n\nDefault: 100%");
     static const uint32_t kAniso[] = {0, 2, 4, 8, 16};
     const char* aniso_tip = "Sharpens textures viewed at an angle. Game default uses the game's original filtering.\n\nDefault: Game default";
     int aniso = -1;

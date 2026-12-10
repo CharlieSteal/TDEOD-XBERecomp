@@ -25,6 +25,10 @@ struct Options {
     bool skip_intro = false;
     // Keep the eight equipped-feat slots in settings.toml and put them back when the feats screen builds.
     bool remember_feats = false;
+    // 0 off, 1 SSAO, 2 GTAO. Contact shadows from the scene depth, after the solid world and before the HUD.
+    uint32_t ambient_occlusion = 0;
+    // How strongly that result darkens the picture. 1 is the authored amount.
+    float ao_strength = 1.0f;
     uint8_t equipped_feats[8] = {};
     bool have_equipped_feats = false;
 };

@@ -1,5 +1,6 @@
 #include "common/options.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <system_error>
@@ -61,6 +62,14 @@ void Load(const void* table) {
         else if (auto whole = shadow->value<int64_t>()) Opt().shadow_distance = SnapShadowDistance(float(*whole));
         else Opt().shadow_distance = 1.0f;
     }
+    const toml::node* strength = settings.get("ao_strength");
+    if (strength) {
+        float value = 1.0f;
+        if (auto number = strength->value<double>()) value = float(*number);
+        else if (auto whole = strength->value<int64_t>()) value = float(*whole);
+        if (!std::isfinite(value)) value = 1.0f;
+        Opt().ao_strength = std::clamp(value, 0.0f, 2.0f);
+    }
     if (auto text = settings["equipped_feats"].value<std::string>()) {
         uint8_t slots[8];
         if (ParseEquipped(*text, slots)) {
@@ -79,6 +88,11 @@ void Save(void* table) {
     float shadow = SnapShadowDistance(Opt().shadow_distance);
     Opt().shadow_distance = shadow;
     settings.insert("shadow_distance", double(shadow));
+    float strength = Opt().ao_strength;
+    if (!std::isfinite(strength)) strength = 1.0f;
+    strength = std::clamp(strength, 0.0f, 2.0f);
+    Opt().ao_strength = strength;
+    settings.insert("ao_strength", double(strength));
     if (Opt().have_equipped_feats) settings.insert("equipped_feats", FormatEquipped(Opt().equipped_feats));
 }
 
