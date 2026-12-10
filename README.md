@@ -65,6 +65,7 @@ Window mode, resolution, render scale, VSync, and audio output are also in the o
 - **Remember equipped feats** — Restores your last used feat loadout when the game starts and whenever your profile loads. 
 - **Skip intro movies** — Skips the logo reel and the random clip after it. Goes straight to "Press Start".
 - **Anti-aliasing** — Off, SMAA, or FXAA. SMAA usually looks best.
+- **Ambient occlusion** — Off, Low (SSAO), or High (GTAO), with an intensity slider.
 - **Aspect ratio** — 4:3 or 16:9, with Stretch and FMV aspect options. Picture fit updates right away; menus need a game restart.
 - **Pause when the overlay opens** — Can pause a live race when you open this panel.
 - **Max vehicle detail** — Force highest quality car models.
@@ -78,6 +79,7 @@ Window mode, resolution, render scale, VSync, and audio output are also in the o
 - Aspect ratio choices are 4:3 and 16:9 only.
 - Frame cap values other than 60 are untested and may be unstable.
 - Shadow distance does not scale track or prop shadows.
+- With ambient occlusion enabled, the shading bleeds through effects such as dust and tire smoke.
 
 ## Planned
 
