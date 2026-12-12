@@ -17,7 +17,7 @@ struct Options {
     float shadow_distance = 1.0f;
     // On opening the F10 panel during a live race, send one Start press so the game pauses itself.
     bool pause_on_overlay = false;
-    // After the profile is read at startup, push the saved music and announcer levels to the voices.
+    // Push saved music, announcer (sound_mode), and effects at startup. Defaults are 1.
     bool startup_volume = true;
     // OR feat-mask bit 0 for one career race, then put the bit back. Action already does this itself.
     bool career_feats = false;

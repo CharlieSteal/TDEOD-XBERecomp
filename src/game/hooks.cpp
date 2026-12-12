@@ -53,10 +53,11 @@ void StartMovieClock() {
     });
 }
 
-// The slider and the voice are different stores. Load fills the slider. The music stream is told
-// only when the setting changes, and the create-time call looks at object + 0x8012C, which is still
-// null (the stream itself is at + 0x80124). The announcer stream reads the spotter slider.
-// The saved announcer level is sound_mode. spotter_volume is not a volume setting.
+// Slider and voice are different stores. Defaults are 1.
+// Music 0 is music_volume 2 with music_enabled false. The stream is told only when the
+// setting changes. Create looks at object + 0x8012C, still null; the stream is + 0x80124.
+// Announcer level is sound_mode. spotter_volume is not a volume level.
+// effects_volume's float is 0x14 bytes before the key name.
 constexpr uint32_t kMusicSlider = 0x290D84;
 constexpr uint32_t kMusicLevel = 0x21E924;
 constexpr uint32_t kMusicObj = 0x289520;
@@ -67,7 +68,7 @@ constexpr uint32_t kMusicKey = 0x2073EC;
 constexpr uint32_t kSpotterKey = 0x203D5C;
 constexpr uint32_t kEffectsKey = 0x1E35D8;
 constexpr uint32_t kEnabledKey = 0x20D81C;
-constexpr uint32_t kSoundKey = 0x207A48;   // announcer level, one tenth per step, saved as sound_mode
+constexpr uint32_t kSoundKey = 0x207A48;   // announcer level, sound_mode. Default 1.
 constexpr uint32_t kEffectsLevel = 0x21E934;
 constexpr uint32_t kFidelityKey = 0x20D810;
 constexpr uint32_t kQualityKey = 0x207A54;
@@ -90,7 +91,7 @@ void LevelOn(uint32_t stream, float gain) {
 
 void ApplyMusic() {
     uint8_t enabled = *static_cast<uint8_t*>(kernel::HostPtr(0x290D80));
-    // The game turns a gain above 1 into full volume, so 2 and 1 sound the same. Off is silence.
+    // Music 0 is music_volume 2 with music_enabled false. A gain above 1 is full volume.
     float gain = enabled ? std::bit_cast<float>(kernel::R32(kMusicSlider)) : 0.0f;
     kernel::W32(kMusicLevel, std::bit_cast<uint32_t>(gain));
     uint32_t obj = kernel::R32(kMusicObj);
@@ -395,8 +396,8 @@ X86_FUNC(sub_001D6CE0) {
     kernel::Return(ctx, 0, 5);
 }
 
-// Loads music_volume into the slider and spotter_volume into the announcer slider, then does not
-// tell the voices. Push both once the saved values are in.
+// Loads music_volume, effects_volume, and spotter_volume into the sliders.
+// spotter_volume is not a volume level. Announcer level is sound_mode. Does not tell the voices.
 X86_EXTERN_FUNC(__imp__sub_000FFEE0);
 X86_FUNC(sub_000FFEE0) {
     __imp__sub_000FFEE0(ctx, base);
@@ -420,9 +421,7 @@ bool VolumeKeysLive() {
     return kernel::R32(slot * 8 - 8 + 0x237E2C) != 0;
 }
 
-// The record float is 0x14 bytes before the key name, and its decimal text is there too.
-// The decimal after the name belongs to the next key. effects_volume 5/10 is 0.5 in front
-// of that name; the "1.000000" after the name stays at the default.
+// effects_volume's float is 0x14 bytes before the key name. The decimal after the name is the next key.
 bool SavedRecordFloat(const std::vector<uint8_t>& file, const char* key, float& out) {
     const uint8_t* name = reinterpret_cast<const uint8_t*>(key);
     size_t n = std::strlen(key);
@@ -437,7 +436,7 @@ bool SavedRecordFloat(const std::vector<uint8_t>& file, const char* key, float& 
     return false;
 }
 
-// A float in the save sits immediately in front of its own decimal text ("1.000000", "2").
+// Decimal after the key name. sound_mode and music_volume. Not effects_volume.
 bool SavedFloat(const std::vector<uint8_t>& file, const char* key, float& out) {
     const uint8_t* name = reinterpret_cast<const uint8_t*>(key);
     size_t n = std::strlen(key);
@@ -537,8 +536,7 @@ bool ReadSavedVolumes(SavedLevels& out) {
 
 // The same bits 0xFFEE0 writes, plus the live race-music copies a race start reads.
 bool g_startup_ok = false;
-// Set once the profile load has filled the sliders. Until then the announcer start must
-// not be left on the default, because it does not read sound_mode.
+// Set after profile load. Before that, announcer start does not read sound_mode. Default is 1.
 bool g_profile_volume = false;
 SavedLevels g_saved;
 
@@ -553,15 +551,13 @@ void StoreFloat(X86Context& ctx, uint32_t key, uint32_t slot, float value) {
 
 void ApplyVolumeBits(X86Context& ctx) {
     if (!g_startup_ok) return;
-    // 1 is 10/10, the default and the maximum. A music slider at 0 is stored as
-    // music_volume 2 with music_enabled false, so that pair is silence. The announcer
-    // slider is sound_mode, one tenth per step. spotter_volume stays at 1 and is not it.
+    // Defaults are 1. Music 0 is music_volume 2 with music_enabled false.
+    // Announcer level is sound_mode. spotter_volume is not a volume level.
     float music = (g_saved.have_enabled && g_saved.enabled == 0) ? 0.0f : g_saved.music;
     float announcer = AnnouncerLevel();
     StoreFloat(ctx, kMusicKey, kMusicSlider, music);
     StoreFloat(ctx, kEffectsKey, kEffectsSlider, g_saved.effects);
-    // The slider, the voice, and the duck check still read spotter_volume.
-    // Copy the saved announcer level there. sound_mode remains the stored slider.
+    // Live announcer and duck read this key. spotter_volume is not a volume level.
     StoreFloat(ctx, kSpotterKey, kSpotterSlider, announcer);
     if (g_saved.have_sound) SetFloatKey(ctx, kSoundKey, announcer);
     if (g_saved.have_enabled) {
@@ -580,7 +576,7 @@ void ApplyVolumeBits(X86Context& ctx) {
     kernel::CallGuest(ctx, 0xAFBF0, {std::bit_cast<uint32_t>(g_saved.effects)});
     ApplyMusic();
     ApplySpotter();
-    // 0xCD310 reads spotter_volume and sets the duck flag. Run it after the key is updated.
+    // Duck flag reads spotter_volume, not sound_mode.
     kernel::CallGuest(ctx, 0xCD310, nullptr, 0);
 }
 
@@ -613,8 +609,7 @@ X86_EXTERN_FUNC(__imp__sub_000AEBC0);
 X86_FUNC(sub_000AEBC0) {
     __imp__sub_000AEBC0(ctx, base);
     if (!game::Opt().startup_volume) return;
-    // The main menu creates music again and writes the defaults back into the keys.
-    // Put the saved levels back after every create, not only the first.
+    // The main menu creates music again and writes the default 1 back into the keys.
     if (!g_startup_ok) {
         if (ReadSavedVolumes(g_saved)) {
             g_startup_ok = true;
@@ -634,8 +629,7 @@ X86_FUNC(sub_000AEBC0) {
     g_volumes_loaded = true;
 }
 
-// Press Start returns into this. It stops the title music and reloads sound from the live globals,
-// which are still the defaults, so the reload writes those defaults over the saved keys.
+// Press Start reloads sound from the live globals, still the default 1.
 X86_EXTERN_FUNC(__imp__sub_00011510);
 X86_FUNC(sub_00011510) {
     __imp__sub_00011510(ctx, base);
@@ -645,16 +639,13 @@ X86_FUNC(sub_00011510) {
          AnnouncerLevel(), g_saved.effects, g_saved.spotter, g_saved.race, g_saved.enabled);
 }
 
-// Starts the announcer from spotter_volume, which stays at 1. The slider the player set
-// is sound_mode. Until a profile load has filled the sliders, put that level on the
-// announcer slider and the stream. After a profile load, keep the slider the load left.
+// Announcer start reads spotter_volume, not sound_mode. Default is 1.
 X86_EXTERN_FUNC(__imp__sub_000CC8F0);
 X86_FUNC(sub_000CC8F0) {
     __imp__sub_000CC8F0(ctx, base);
     if (game::Opt().startup_volume && g_startup_ok && !g_profile_volume) {
         float announcer = AnnouncerLevel();
-        // This function just stored the default into spotter_volume when the lookup missed.
-        // Put the saved level back before the caller sets the duck flag from that key.
+        // Missed lookup stores the default 1. Announcer level is sound_mode.
         StoreFloat(ctx, kSpotterKey, kSpotterSlider, announcer);
         ApplySpotter();
         static bool logged = false;
@@ -671,7 +662,7 @@ X86_FUNC(sub_000CC8F0) {
 
 void RestoreFeats(X86Context& ctx, const char* why, bool force);
 
-// Parses gameinfo.dat. Career state lands here. Volume stays at the slider default until 0xFFEE0.
+// Parses gameinfo.dat. Career state lands here. Volume stays at 1 until 0xFFEE0.
 // Only the game calls this, once it has opened the save device itself.
 X86_EXTERN_FUNC(__imp__sub_0002A8E0);
 X86_FUNC(sub_0002A8E0) {
