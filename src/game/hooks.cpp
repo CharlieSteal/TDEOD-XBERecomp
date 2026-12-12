@@ -55,7 +55,8 @@ void StartMovieClock() {
 
 // The slider and the voice are different stores. Load fills the slider. The music stream is told
 // only when the setting changes, and the create-time call looks at object + 0x8012C, which is still
-// null (the stream itself is at + 0x80124). The announcer slider is the spotter level.
+// null (the stream itself is at + 0x80124). The announcer stream reads the spotter slider.
+// The saved announcer level is sound_mode. spotter_volume is not a volume setting.
 constexpr uint32_t kMusicSlider = 0x290D84;
 constexpr uint32_t kMusicLevel = 0x21E924;
 constexpr uint32_t kMusicObj = 0x289520;
@@ -66,8 +67,7 @@ constexpr uint32_t kMusicKey = 0x2073EC;
 constexpr uint32_t kSpotterKey = 0x203D5C;
 constexpr uint32_t kEffectsKey = 0x1E35D8;
 constexpr uint32_t kEnabledKey = 0x20D81C;
-constexpr uint32_t kSoundKey = 0x207A48;   // sound_mode
-constexpr uint32_t kSoundMode = 0x21E93C;  // live sound mode
+constexpr uint32_t kSoundKey = 0x207A48;   // announcer level, one tenth per step, saved as sound_mode
 constexpr uint32_t kEffectsLevel = 0x21E934;
 constexpr uint32_t kFidelityKey = 0x20D810;
 constexpr uint32_t kQualityKey = 0x207A54;
@@ -520,7 +520,14 @@ bool ReadSavedVolumes(SavedLevels& out) {
 
 // The same bits 0xFFEE0 writes, plus the live race-music copies a race start reads.
 bool g_startup_ok = false;
+// Set once the profile load has filled the sliders. Until then the announcer start must
+// not be left on the default, because it does not read sound_mode.
+bool g_profile_volume = false;
 SavedLevels g_saved;
+
+float AnnouncerLevel() {
+    return g_saved.have_sound ? g_saved.sound : 1.0f;
+}
 
 void StoreFloat(X86Context& ctx, uint32_t key, uint32_t slot, float value) {
     SetFloatKey(ctx, key, value);
@@ -529,11 +536,17 @@ void StoreFloat(X86Context& ctx, uint32_t key, uint32_t slot, float value) {
 
 void ApplyVolumeBits(X86Context& ctx) {
     if (!g_startup_ok) return;
-    // Music off in the save means every music reader, including a race, sees silence.
+    // 1 is 10/10, the default and the maximum. A music slider at 0 is stored as
+    // music_volume 2 with music_enabled false, so that pair is silence. The announcer
+    // slider is sound_mode, one tenth per step. spotter_volume stays at 1 and is not it.
     float music = (g_saved.have_enabled && g_saved.enabled == 0) ? 0.0f : g_saved.music;
+    float announcer = AnnouncerLevel();
     StoreFloat(ctx, kMusicKey, kMusicSlider, music);
-    StoreFloat(ctx, kSpotterKey, kSpotterSlider, g_saved.spotter);
     StoreFloat(ctx, kEffectsKey, kEffectsSlider, g_saved.effects);
+    // The slider, the voice, and the duck check still read spotter_volume.
+    // Copy the saved announcer level there. sound_mode remains the stored slider.
+    StoreFloat(ctx, kSpotterKey, kSpotterSlider, announcer);
+    if (g_saved.have_sound) SetFloatKey(ctx, kSoundKey, announcer);
     if (g_saved.have_enabled) {
         SetByteKey(ctx, kEnabledKey, g_saved.enabled);
         *static_cast<uint8_t*>(kernel::HostPtr(0x290D80)) = g_saved.enabled;
@@ -543,12 +556,6 @@ void ApplyVolumeBits(X86Context& ctx) {
     if (g_saved.have_tire) StoreFloat(ctx, kTireKey, kTireSlider, g_saved.tire);
     if (g_saved.have_video) StoreFloat(ctx, kVideoKey, kVideoSlider, g_saved.video);
     if (g_saved.have_race) StoreFloat(ctx, kRaceKey, kRaceEnabled, g_saved.race);
-    if (g_saved.have_sound) {
-        SetFloatKey(ctx, kSoundKey, g_saved.sound);
-        int mode = int(std::lround(g_saved.sound));
-        if (mode < 0 || mode > 2) mode = 0;
-        kernel::W32(kSoundMode, uint32_t(mode));
-    }
     kernel::W32(kMusicLevel, std::bit_cast<uint32_t>(music));
     kernel::W32(kRaceGain, std::bit_cast<uint32_t>(music));
     if (g_saved.have_race) *static_cast<uint8_t*>(kernel::HostPtr(kRaceEnabledLive)) = g_saved.race >= 0.5f ? 1 : 0;
@@ -556,6 +563,8 @@ void ApplyVolumeBits(X86Context& ctx) {
     kernel::CallGuest(ctx, 0xAFBF0, {std::bit_cast<uint32_t>(g_saved.effects)});
     ApplyMusic();
     ApplySpotter();
+    // 0xCD310 reads spotter_volume and sets the duck flag. Run it after the key is updated.
+    kernel::CallGuest(ctx, 0xCD310, nullptr, 0);
 }
 
 // Same call the load screen makes. The hook on 0xFFEE0 then pushes the sliders to the voices.
@@ -576,6 +585,7 @@ void ApplyStartupVolume(X86Context& ctx, const char* why) {
     g_saved.enabled = *static_cast<uint8_t*>(kernel::HostPtr(0x290D80));
     g_saved.have_enabled = true;
     g_startup_ok = true;
+    g_profile_volume = true;
     LOGR("volume: applied saved levels at %s music %.2f announcer %.2f effects %.2f enabled %u", why, g_saved.music,
          g_saved.spotter, g_saved.effects, g_saved.enabled);
 }
@@ -591,8 +601,8 @@ X86_FUNC(sub_000AEBC0) {
     if (!g_startup_ok) {
         if (ReadSavedVolumes(g_saved)) {
             g_startup_ok = true;
-            LOGR("volume: read %s music %.2f announcer %.2f effects %.2f sound %.2f race %.2f enabled %u",
-                 g_saved.label.c_str(), g_saved.music, g_saved.spotter, g_saved.effects, g_saved.sound, g_saved.race,
+            LOGR("volume: read %s music %.2f announcer %.2f effects %.2f spotter %.2f race %.2f enabled %u",
+                 g_saved.label.c_str(), g_saved.music, AnnouncerLevel(), g_saved.effects, g_saved.spotter, g_saved.race,
                  g_saved.enabled);
         } else {
             static bool logged = false;
@@ -614,14 +624,31 @@ X86_FUNC(sub_00011510) {
     __imp__sub_00011510(ctx, base);
     if (!game::Opt().startup_volume || !g_startup_ok) return;
     ApplyVolumeBits(ctx);
-    LOGR("volume: menu bits music %.2f announcer %.2f effects %.2f sound %.2f race %.2f enabled %u", g_saved.music,
-         g_saved.spotter, g_saved.effects, g_saved.sound, g_saved.race, g_saved.enabled);
+    LOGR("volume: menu bits music %.2f announcer %.2f effects %.2f spotter %.2f race %.2f enabled %u", g_saved.music,
+         AnnouncerLevel(), g_saved.effects, g_saved.spotter, g_saved.race, g_saved.enabled);
 }
 
-// Starts the announcer from spotter_volume. Run it again from the slider in case this happened first.
+// Starts the announcer from spotter_volume, which stays at 1. The slider the player set
+// is sound_mode. Until a profile load has filled the sliders, put that level on the
+// announcer slider and the stream. After a profile load, keep the slider the load left.
 X86_EXTERN_FUNC(__imp__sub_000CC8F0);
 X86_FUNC(sub_000CC8F0) {
     __imp__sub_000CC8F0(ctx, base);
+    if (game::Opt().startup_volume && g_startup_ok && !g_profile_volume) {
+        float announcer = AnnouncerLevel();
+        // This function just stored the default into spotter_volume when the lookup missed.
+        // Put the saved level back before the caller sets the duck flag from that key.
+        StoreFloat(ctx, kSpotterKey, kSpotterSlider, announcer);
+        ApplySpotter();
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            uint32_t obj = kernel::R32(kSpotterObj);
+            uint32_t stream = obj ? kernel::R32(obj + 4) : 0;
+            LOGR("volume: announcer start %.2f obj %08x stream %08x", announcer, obj, stream);
+        }
+        return;
+    }
     if (g_volumes_loaded) ApplySpotter();
 }
 
