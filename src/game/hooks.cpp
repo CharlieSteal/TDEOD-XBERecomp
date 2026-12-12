@@ -847,33 +847,12 @@ void ApplyAmbientOcclusion() {
     d3d::Occlusion(p);
 }
 
-// The live button is the camera state's +0x0C, logged in order while cycling:
-// 4 close, 5 far, 2 chassis, 1 bumper, 0 cockpit. The group-3 cursor never moves.
-constexpr uint32_t kCamera = 0x2223E8;
+// The live button is the camera state's +0x0C: 4 close, 5 far, 2 chassis, 1 bumper, 0 cockpit.
 constexpr uint32_t kNeckName = 0x205A40;
 constexpr uint32_t kButtName = 0x205A38;
-constexpr uint32_t kCycleTable = 0x24BA18;
-constexpr uint32_t kCycleStride = 20;
-constexpr uint32_t kCamRecords = 0x21E5F0;
-constexpr uint32_t kCamRecordStride = 40;
 constexpr uint32_t kFarType = 5;
-const char* kCameraLabels[] = {"Cockpit", "Bumper", "Chassis", "Rear",     "NearChase", "Chase",
-                                "FarChase", "RearChase", "Overhead", "Aerial", "Blimp",     "TV"};
-const char* kSlotLabels[] = {"close", "far", "chassis", "bumper", "cockpit"};
 
 bool Readable(uint32_t p) { return p >= 0x10000 && (p & 3) == 0 && mem::IsCommitted(p); }
-
-uint32_t CameraNameIndex() {
-    uint32_t cam = kernel::R32(kCamera);
-    if (!Readable(cam)) return 0xFFFFFFFFu;
-    uint32_t list = kernel::R32(cam + 0x0C);
-    if (!Readable(list)) return 0xFFFFFFFFu;
-    return kernel::R32(list + 0x20);
-}
-
-const char* CameraLabel(uint32_t index) {
-    return index < 12 ? kCameraLabels[index] : "?";
-}
 
 // Used only when the loaded model has neither a neck, a butt, nor a head_pos.
 // The car files put the driver near X -0.45. Y 1.05 is head height, Z 0.15 is in the seat rather than behind it.
@@ -972,11 +951,6 @@ Vec3 LoadVec(uint32_t at) {
     return r;
 }
 
-float Dist(const float a[3], const float b[3]) {
-    float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
-    return std::sqrt(dx * dx + dy * dy + dz * dz);
-}
-
 // head_pos in the car file is inches. A value already in meters is left alone.
 bool HeadLocal(uint32_t car, float local[3]) {
     Vec3 head = LoadVec(car + 0x494);
@@ -990,14 +964,8 @@ bool HeadLocal(uint32_t car, float local[3]) {
     return true;
 }
 
-// What the Far solver was given this frame, so the pass log can tell a moved camera from the chase camera.
+// Look-behind sampled for this solve, before the flag is cleared.
 struct SeatFeed {
-    bool fed = false;
-    const char* how = "stock";
-    float neck[3]{};
-    float far[3]{};
-    bool neck_ok = false;
-    bool far_ok = false;
     int back = 0;
 };
 SeatFeed g_feed;
@@ -1024,36 +992,6 @@ uint32_t g_player_car = 0;
 uint32_t g_draw_car = 0;
 // Set while sub_000A6D80 is posing the player car. The wheel submit in that call stays.
 bool g_player_rig = false;
-
-// The stock Far camera, in car space, learned while the option is off or from the first solve
-// before the neck pose replaces it. Later frames rebuild it so it turns with the car.
-struct ChaseRef {
-    bool have = false;
-    float local[3]{};
-};
-ChaseRef g_chase;
-
-bool LearnChase(const float carm[12], const float view[3]) {
-    float off[3] = {view[0] - carm[9], view[1] - carm[10], view[2] - carm[11]};
-    float reach = std::sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]);
-    if (reach < 3.0f || reach > 40.0f) return false;
-    g_chase.local[0] = off[0] * carm[0] + off[1] * carm[1] + off[2] * carm[2];
-    g_chase.local[1] = off[0] * carm[3] + off[1] * carm[4] + off[2] * carm[5];
-    g_chase.local[2] = off[0] * carm[6] + off[1] * carm[7] + off[2] * carm[8];
-    g_chase.have = true;
-    return true;
-}
-
-void StockChase(uint32_t state) {
-    if (game::Opt().custom_camera) return;
-    if (!Readable(state + 0x88) || !Readable(state + 0xB0)) return;
-    float carm[12];
-    std::memcpy(carm, kernel::HostPtr(state + 0x88), sizeof(carm));
-    if (!AxisOk(carm[0], carm[1], carm[2]) || !AxisOk(carm[3], carm[4], carm[5]) || !AxisOk(carm[6], carm[7], carm[8]))
-        return;
-    Vec3 view = LoadVec(state + 0x78);
-    if (view.ok) LearnChase(carm, view.v);
-}
 
 float Dot3(const float a[3], const float b[3]) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
@@ -1157,29 +1095,13 @@ bool FeedFar(uint32_t state) {
     std::memcpy(carm, kernel::HostPtr(state + 0x88), sizeof(carm));
     if (!AxisOk(carm[0], carm[1], carm[2]) || !AxisOk(carm[3], carm[4], carm[5]) || !AxisOk(carm[6], carm[7], carm[8]))
         return false;
-    Vec3 seen = LoadVec(state + 0x78);
     float local[3]{kSeatLeft, kSeatUp, kSeatBack};
-    const char* how = "fallback";
     uint32_t car = kernel::R32(state + 0x110);
     if (Readable(car)) {
         float pose[12];
-        if (CarNode(car, kNeckName, pose)) {
-            BonePoint(pose, kNeckRise, local);
-            how = "neck";
-        } else if (CarNode(car, kButtName, pose)) {
-            BonePoint(pose, kButtRise, local);
-            how = "butt";
-        } else if (HeadLocal(car, local)) {
-            how = "head";
-        } else {
-            static bool told = false;
-            if (!told) {
-                told = true;
-                auto rd = [](uint32_t a) { return Readable(a) ? kernel::R32(a) : 0; };
-                LOGR("camera miss car %08x count %u m0 %08x extra %08x hood %08x lod %08x", car, rd(car + 0x178),
-                     rd(car + 0x74), rd(car + 8), rd(car + 0x78), rd(car + 0x4C8));
-            }
-        }
+        if (CarNode(car, kNeckName, pose)) BonePoint(pose, kNeckRise, local);
+        else if (CarNode(car, kButtName, pose)) BonePoint(pose, kButtRise, local);
+        else HeadLocal(car, local);
     }
     // Seat X/Y/Z are car right, car up, and car forward. sub_00047D20 multiplies a local
     // offset by those same three columns.
@@ -1207,16 +1129,6 @@ bool FeedFar(uint32_t state) {
     g_publish[10] = neck[1];
     g_publish[11] = neck[2];
     g_publish_ok = true;
-    if (seen.ok && Dist(seen.v, neck) > 1.5f) LearnChase(carm, seen.v);
-    float chase[3];
-    bool chase_ok = false;
-    if (g_chase.have) {
-        BasisPoint(carm, g_chase.local[0], g_chase.local[1], g_chase.local[2], chase);
-        chase_ok = std::isfinite(chase[0]) && std::isfinite(chase[1]) && std::isfinite(chase[2]);
-    } else if (seen.ok) {
-        std::memcpy(chase, seen.v, sizeof(chase));
-        chase_ok = true;
-    }
     auto* pose_flag = static_cast<uint8_t*>(kernel::HostPtr(state + 0x10D));
     g_hold.pose_flag = *pose_flag;
     *pose_flag = 0;
@@ -1228,15 +1140,7 @@ bool FeedFar(uint32_t state) {
         *look_flag = 0;
     }
     g_hold.fed = true;
-    g_feed.fed = true;
-    g_feed.how = how;
     g_feed.back = behind ? 1 : 0;
-    std::memcpy(g_feed.neck, neck, sizeof(neck));
-    g_feed.neck_ok = true;
-    if (chase_ok) {
-        std::memcpy(g_feed.far, chase, sizeof(chase));
-        g_feed.far_ok = true;
-    }
     return true;
 }
 
@@ -1249,37 +1153,34 @@ void RestoreFar(uint32_t state) {
         *static_cast<uint8_t*>(kernel::HostPtr(g_hold.car + 0x1B9C)) = g_hold.look_flag;
 }
 
-// type is the camera state's +0x0C. Types 9..13 select cycle groups 0..4.
-// The race view is type 12, group 3. slot is the button: 0 close through 4 cockpit.
-void LogRaceCamera(uint32_t state) {
-    uint32_t type = Readable(state) ? kernel::R32(state + 0x0C) : 0xFFFFFFFFu;
-    uint32_t group = 6, cursor = 0xFFFFFFFFu, count = 0xFFFFFFFFu, record = 0xFFFFFFFFu, kind = 0xFFFFFFFFu;
-    if (type >= 9 && type <= 13) {
-        group = type - 9;
-        uint32_t rec = kCycleTable + group * kCycleStride;
-        if (Readable(rec)) {
-            uint32_t base_index = kernel::R32(rec + 4);
-            count = kernel::R32(rec + 8);
-            cursor = kernel::R32(rec + 0x0C);
-            if (count > 0 && count <= 16 && cursor < count) {
-                record = base_index + cursor;
-                uint32_t def = kCamRecords + record * kCamRecordStride;
-                if (Readable(def)) kind = kernel::R32(def);
-            }
-        }
+// Other type values repeat while driving and are not a camera change.
+const char* CameraButton(uint32_t type) {
+    switch (type) {
+    case 0: return "cockpit";
+    case 1: return "bumper";
+    case 2: return "chassis";
+    case 4: return "close";
+    case 5: return "far";
+    default: return nullptr;
     }
-    uint32_t name = CameraNameIndex();
-    static bool seen = false;
-    static uint32_t seen_type = 0, seen_cursor = 0, seen_name = 0, seen_kind = 0;
-    if (seen && type == seen_type && cursor == seen_cursor && name == seen_name && kind == seen_kind) return;
-    seen = true;
+}
+
+void LogRaceCamera(uint32_t state) {
+    bool custom = game::Opt().custom_camera;
+    static bool have_custom = false;
+    static bool seen_custom = false;
+    if (!have_custom || custom != seen_custom) {
+        have_custom = true;
+        seen_custom = custom;
+        LOGR("camera: custom %s", custom ? "on" : "off");
+    }
+    uint32_t type = Readable(state) ? kernel::R32(state + 0x0C) : 0xFFFFFFFFu;
+    const char* button = CameraButton(type);
+    if (!button) return;
+    static uint32_t seen_type = 0xFFFFFFFFu;
+    if (type == seen_type) return;
     seen_type = type;
-    seen_cursor = cursor;
-    seen_name = name;
-    seen_kind = kind;
-    const char* slot = cursor < 5 ? kSlotLabels[cursor] : "?";
-    LOGR("camera: type %u group %u slot %u/%u %s record %u kind %u name %u %s", type, group, cursor, count, slot,
-         record, kind, name, CameraLabel(name));
+    LOGR("camera: %s", button);
 }
 
 // Far's solver. The pose at +0xB8 is the input. The neck is written there, and the car-matrix
@@ -1293,7 +1194,6 @@ X86_FUNC(sub_00060DA0) {
     bool far = Readable(state) && kernel::R32(state + 0x0C) == kFarType;
     bool fed = false;
     if (type == kFarType && far && game::Opt().custom_camera) fed = FeedFar(state);
-    if (far && game::Opt().custom_camera && !fed) g_feed.how = "skip";
     __imp__sub_00060DA0(ctx, base);
     if (g_hold.fed) RestoreFar(state);
 }
@@ -1303,7 +1203,6 @@ X86_EXTERN_FUNC(__imp__sub_00065A50);
 X86_FUNC(sub_00065A50) {
     uint32_t state = ctx.ecx;
     g_feed = {};
-    g_feed.how = "stock";
     g_hold = {};
     g_publish_ok = false;
     __imp__sub_00065A50(ctx, base);
@@ -1332,7 +1231,6 @@ X86_FUNC(sub_00065A50) {
         g_player_car = 0;
     }
     LogRaceCamera(state);
-    if (Readable(state) && kernel::R32(state + 0x0C) == kFarType) StockChase(state);
 }
 
 // sub_00131FA0 builds a projection. Arg 0 is the near plane, arg 1 is the far plane, arg 2 is
