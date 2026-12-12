@@ -420,6 +420,23 @@ bool VolumeKeysLive() {
     return kernel::R32(slot * 8 - 8 + 0x237E2C) != 0;
 }
 
+// The record float is 0x14 bytes before the key name, and its decimal text is there too.
+// The decimal after the name belongs to the next key. effects_volume 5/10 is 0.5 in front
+// of that name; the "1.000000" after the name stays at the default.
+bool SavedRecordFloat(const std::vector<uint8_t>& file, const char* key, float& out) {
+    const uint8_t* name = reinterpret_cast<const uint8_t*>(key);
+    size_t n = std::strlen(key);
+    for (size_t i = 0x14; i + n < file.size(); i++) {
+        if (std::memcmp(file.data() + i, name, n) != 0 || file[i + n] != 0) continue;
+        float v = 0.0f;
+        std::memcpy(&v, file.data() + (i - 0x14), 4);
+        if (v < 0.0f || v > 4.0f) return false;
+        out = v;
+        return true;
+    }
+    return false;
+}
+
 // A float in the save sits immediately in front of its own decimal text ("1.000000", "2").
 bool SavedFloat(const std::vector<uint8_t>& file, const char* key, float& out) {
     const uint8_t* name = reinterpret_cast<const uint8_t*>(key);
@@ -505,7 +522,7 @@ bool ReadSavedVolumes(SavedLevels& out) {
     if (file.size() < 64) return false;
     bool music_ok = SavedFloat(file, "music_volume", out.music);
     bool spot_ok = SavedFloat(file, "spotter_volume", out.spotter);
-    bool fx_ok = SavedFloat(file, "effects_volume", out.effects);
+    bool fx_ok = SavedRecordFloat(file, "effects_volume", out.effects);
     out.have_sound = SavedFloat(file, "sound_mode", out.sound);
     out.have_tire = SavedFloat(file, "tire_volume", out.tire);
     out.have_video = SavedFloat(file, "video_volume", out.video);
