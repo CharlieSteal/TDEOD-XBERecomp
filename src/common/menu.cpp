@@ -325,6 +325,39 @@ void EnhancementsPage() {
           "Remembers which feats you had equipped and restores them when the game starts and whenever a profile loads. Does nothing if none were saved.\n\nDefault: Off");
     Check("Skip intro movies", &game::Opt().skip_intro,
           "Skips the logo reel and the random clip after it. The short menu intro still plays.\n\nDefault: Off");
+    Check("Custom camera", &game::Opt().custom_camera,
+          "Replaces the Far camera with a camera you can position and aim anywhere relative to the player car. The car is still drawn, so the driver's head and roof may block the view. The default values give the driver's point of view in the 'Top' vehicle.\n\nDefault: Off");
+    if (!game::Opt().custom_camera) return;
+    Check("Show driver", &game::Opt().camera_show_driver,
+          "When looking forward, show the player car's driver. The steering wheel always stays. Other cars keep their drivers. Looking behind uses its own setting.\n\nDefault: On");
+    Check("Show driver when looking behind", &game::Opt().camera_show_driver_behind,
+          "When looking behind, show the player car's driver. Looking forward still uses Show driver. The steering wheel always stays.\n\nDefault: Off");
+    auto tune = [](const char* label, float& value, const char* tip) {
+        if (ImGui::SliderFloat(label, &value, -4.0f, 4.0f, "%.2f m")) value = std::clamp(value, -4.0f, 4.0f);
+        if (ImGui::IsItemDeactivatedAfterEdit()) app::Save();
+        Tip(tip);
+    };
+    auto aim = [](const char* label, float& value, const char* tip) {
+        if (ImGui::SliderFloat(label, &value, -90.0f, 90.0f, "%.1f deg")) value = std::clamp(value, -90.0f, 90.0f);
+        if (ImGui::IsItemDeactivatedAfterEdit()) app::Save();
+        Tip(tip);
+    };
+    tune("Camera X", game::Opt().camera_x, "Meters to the car's right. Zero is no extra shift. Also camera_x in settings.toml.\n\nDefault: -0.02");
+    tune("Camera Y", game::Opt().camera_y, "Meters up. Zero is no extra shift. Also camera_y in settings.toml.\n\nDefault: 0.03");
+    tune("Camera Z", game::Opt().camera_z, "Meters forward. Zero is no extra shift. Also camera_z in settings.toml.\n\nDefault: 0.02");
+    aim("Pan", game::Opt().camera_pan, "Yaw in degrees about the car's up axis. Positive looks toward the car's right. Zero is no extra turn. Also camera_pan in settings.toml.\n\nDefault: 0");
+    aim("Tilt", game::Opt().camera_tilt, "Pitch in degrees about the car's right axis. Positive looks up. Zero is no extra pitch. Also camera_tilt in settings.toml.\n\nDefault: -0.1");
+    aim("Rotate", game::Opt().camera_roll, "Rolls the view in degrees about the look direction. Positive rolls counter-clockwise. Zero is no extra roll. Also camera_roll in settings.toml.\n\nDefault: 0");
+    Check("Lock camera to car", &game::Opt().camera_lock,
+          "Locks the custom camera to the car when looking forward. Off uses the Far camera's default acceleration and rotation. The Look behind camera is always locked to the car regardless of this setting.\n\nDefault: On");
+    if (ImGui::SliderFloat("Field of view", &game::Opt().camera_fov, 0.75f, 1.5f, "%.2f x"))
+        game::Opt().camera_fov = std::clamp(game::Opt().camera_fov, 0.75f, 1.5f);
+    if (ImGui::IsItemDeactivatedAfterEdit()) app::Save();
+    Tip("Scales the view angle of the whole scene. 1 matches the game. Higher is wider. Also camera_fov in settings.toml.\n\nDefault: 0.96");
+    if (ImGui::SliderFloat("Near clip", &game::Opt().camera_near, 0.0f, 1.0f, "%.2f m"))
+        game::Opt().camera_near = std::clamp(game::Opt().camera_near, 0.0f, 1.0f);
+    if (ImGui::IsItemDeactivatedAfterEdit()) app::Save();
+    Tip("Near clip distance for the player car, in meters. 0 keeps the car's own value. Does not change the ground or other cars. Also camera_near in settings.toml.\n\nDefault: 0.20");
 }
 
 // ImGui truncates a constrained window size. At 1.5x, 2.5x and 3.5x the font height

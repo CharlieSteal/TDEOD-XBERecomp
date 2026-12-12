@@ -25,6 +25,27 @@ struct Options {
     bool skip_intro = false;
     // Keep the eight equipped-feat slots in settings.toml and put them back when the feats screen builds.
     bool remember_feats = false;
+    // Far camera moves to the driver's view. The game still draws the car. Off leaves Far alone.
+    bool custom_camera = false;
+    // Meters added in the car's axes. X is right, Y is up, Z is forward. Zero is no extra shift.
+    // These defaults are the Top vehicle's driver point of view, on top of that base.
+    float camera_x = -0.02f;
+    float camera_y = 0.03f;
+    float camera_z = 0.02f;
+    // Degrees applied to that pose. Pan yaws about up, tilt pitches about right, roll is about the view.
+    float camera_pan = 0.0f;
+    float camera_tilt = -0.1f;
+    float camera_roll = 0.0f;
+    // The camera is rebuilt from the car matrix each frame. Off leaves the Far camera's chase smoothing.
+    bool camera_lock = true;
+    // Draw the driver's body while the custom camera looks forward. The steering wheel stays either way.
+    bool camera_show_driver = true;
+    // Draw the driver's body while the custom camera is looking behind. Off hides that mesh only then.
+    bool camera_show_driver_behind = false;
+    // 1 matches the game's field of view. Higher is wider.
+    float camera_fov = 0.96f;
+    // Meters. 0 keeps the game's near plane.
+    float camera_near = 0.2f;
     // 0 off, 1 SSAO, 2 GTAO. Contact shadows from the scene depth, after the solid world and before the HUD.
     uint32_t ambient_occlusion = 0;
     // How strongly that result darkens the picture. 1 is the authored amount.
@@ -61,6 +82,8 @@ inline float SnapOverlayScale(float value) {
 Options& Opt();
 void Load(const void* table);
 void Save(void* table);
+// Re-reads the custom camera tune when settings.toml changes on disk.
+void RefreshCameraTune();
 // After the SDK load. Writes settings.toml beside the exe when that file is missing.
 void WriteDefaults();
 

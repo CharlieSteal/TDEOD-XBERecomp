@@ -174,6 +174,10 @@ const app::GameInfo app::kGame = {
                 {"career_feats", &game::Opt().career_feats, nullptr},
                 {"skip_intro", &game::Opt().skip_intro, nullptr},
                 {"remember_feats", &game::Opt().remember_feats, nullptr},
+                {"custom_camera", &game::Opt().custom_camera, nullptr},
+                {"camera_lock", &game::Opt().camera_lock, nullptr},
+                {"camera_show_driver", &game::Opt().camera_show_driver, nullptr},
+                {"camera_show_driver_behind", &game::Opt().camera_show_driver_behind, nullptr},
                 {"ambient_occlusion", nullptr, &game::Opt().ambient_occlusion}}, // bools and the occlusion mode
     .load = game::Load, // floats, strings, and tables in settings.toml
     .save = game::Save, // writes those keys back; display and audio stay with the SDK

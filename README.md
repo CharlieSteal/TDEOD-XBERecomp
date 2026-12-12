@@ -64,6 +64,7 @@ Window mode, resolution, render scale, VSync, and audio output are also in the o
 - **Feats in career races** — Allows feats (unlockable gameplay modifiers) in career races. Turn feats on from the main menu. Try a Hardcore career run! Feats do not apply during "Drive Around" in career mode; just the races (TJ's, Troy's, Out of Town).
 - **Remember equipped feats** — Restores your last used feat loadout when the game starts and whenever your profile loads. 
 - **Skip intro movies** — Skips the logo reel and the random clip after it. Goes straight to "Press Start".
+- **Custom camera** — Off by default. Replaces the Far camera with a camera you can position and aim anywhere relative to the player car. Enable it under F10 → Enhancements, then use Camera X/Y/Z, Pan, Tilt, Rotate, Field of view, and Near clip. Lock camera to car keeps the forward view fixed to the car (off uses the Far camera's default acceleration and rotation; look behind stays locked either way). Show driver and Show driver when looking behind control whether the player driver is drawn. The default camera values give the driver's point of view in the 'Top' vehicle's real interior.
 - **Anti-aliasing** — Off, SMAA, or FXAA. SMAA usually looks best.
 - **Ambient occlusion** — Off, Low (SSAO), or High (GTAO), with an intensity slider.
 - **Aspect ratio** — 4:3 or 16:9, with Stretch and FMV aspect options. Picture fit updates right away; menus need a game restart.
@@ -80,6 +81,7 @@ Window mode, resolution, render scale, VSync, and audio output are also in the o
 - Frame cap values other than 60 are untested and may be unstable.
 - Shadow distance does not scale track or prop shadows.
 - With ambient occlusion enabled, the shading bleeds through effects such as dust and tire smoke.
+- The first intro clip may drop frames and rarely may freeze. Press A or use the **Skip intro movies** enhancement.
 
 ## Planned
 
